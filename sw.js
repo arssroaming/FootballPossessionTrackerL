@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const SCOPE = self.registration.scope;
 const PREFIX = 'football-possession-poc:' + SCOPE + ':';
 const CACHE = PREFIX + VERSION;
