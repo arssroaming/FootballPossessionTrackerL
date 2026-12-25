@@ -1,0 +1,67 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
+const base=path.resolve(__dirname,'..');
+const server=http.createServer((req,res)=>{
+ const url=new URL(req.url,'http://localhost');
+ const file=path.join(base,url.pathname==='/'?'index.html':url.pathname);
+ try{res.setHeader('Content-Type',file.endsWith('.html')?'text/html':file.endsWith('.js')?'text/javascript':file.endsWith('.png')?'image/png':'application/manifest+json');res.end(fs.readFileSync(file));}catch{res.writeHead(404);res.end();}
+});
+(async()=>{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const url='http://127.0.0.1:'+server.address().port;
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+ try{
+  const context=await browser.newContext({viewport:{width:360,height:780},isMobile:true,hasTouch:true});
+  const page=await context.newPage();
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector('#offline').textContent==='Ready');
+  await page.evaluate(()=>localStorage.setItem('football-possession-poc:counter:/','17'));
+  await page.getByRole('button',{name:'New Game',exact:true}).click();
+  await page.locator('#gameName').fill('Test Bowl');
+  await page.locator('#awayName').fill('Nebraska');
+  await page.locator('#awayAbbr').fill('NEB');
+  await page.locator('#homeName').fill('Northwestern');
+  await page.locator('#homeAbbr').fill('NW');
+  await page.getByRole('button',{name:'Create Game'}).click();
+  assert.match(await page.locator('#formError').textContent(),/distinct/);
+  await page.locator('#homeId').fill('W');
+  await page.getByRole('button',{name:'Create Game'}).click();
+  await page.getByRole('heading',{name:'Test Bowl'}).waitFor();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('football-possession-poc:counter:/')),'17');
+  await page.getByRole('button',{name:'My Games',exact:true}).last().click();
+  await page.getByRole('button',{name:'New Game',exact:true}).click();
+  await page.locator('#awayName').fill('brask');
+  await page.getByRole('button',{name:'Nebraska (NEB)',exact:true}).click();
+  assert.equal(await page.locator('#awayAbbr').inputValue(),'NEB');
+  await page.locator('#awayAbbr').fill('NU');
+  await page.locator('#homeName').fill('Iowa');
+  await page.locator('#homeAbbr').fill('IOWA');
+  await page.getByRole('button',{name:'Create Game'}).click();
+  await page.getByRole('heading',{name:'Nebraska at Iowa'}).waitFor();
+  const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('football-possession-tracker:database:/')));
+  let db=await read();
+  assert.equal(db.games.length,2);assert.equal(db.teams.length,3);
+  assert.equal(db.games[0].status,'Suspended');assert.equal(db.games[1].status,'In Progress');
+  assert.equal(db.games[1].away.abbreviation,'NU');assert.equal(db.teams.find(t=>t.name==='Nebraska').abbreviation,'NEB');
+  assert.equal(db.games[0].away.teamId,db.games[1].away.teamId);
+  await page.getByRole('button',{name:'My Games',exact:true}).last().click();
+  await page.getByRole('button',{name:/Test Bowl/}).click();
+  await page.getByRole('heading',{name:'Test Bowl'}).waitFor();
+  await context.setOffline(true);await page.reload();
+  await page.getByRole('heading',{name:'Test Bowl'}).waitFor();
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.getByRole('button',{name:'Teams',exact:true}).click();
+  await page.getByRole('button',{name:'Nebraska (NEB)',exact:true}).click();
+  await page.locator('#teamAbbr').fill('NE');
+  await page.getByRole('button',{name:'Save Changes'}).click();
+  db=await read();assert.equal(db.teams.find(t=>t.name==='Nebraska').abbreviation,'NE');assert.equal(db.games[0].away.abbreviation,'NEB');
+  await page.reload();await page.getByRole('heading',{name:'Test Bowl'}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: offline cache, create game, duplicate identifier rejection, saved team search, game override, switch/restore, offline editing, history snapshot, POC key retention, mobile width.');
+ }finally{await browser.close();server.close();}
+})().catch(e=>{console.error(e);server.close();process.exitCode=1;});
