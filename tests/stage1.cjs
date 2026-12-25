@@ -32,7 +32,8 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'Create Game'}).click();
   await page.getByRole('heading',{name:'Test Bowl'}).waitFor();
   assert.equal(await page.evaluate(()=>localStorage.getItem('football-possession-poc:counter:/')),'17');
-  await page.getByRole('button',{name:'My Games',exact:true}).last().click();
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.getByRole('button',{name:'My Games',exact:true}).click();
   await page.getByRole('button',{name:'New Game',exact:true}).click();
   await page.locator('#awayName').fill('brask');
   await page.getByRole('button',{name:'Nebraska (NEB)',exact:true}).click();
@@ -48,7 +49,8 @@ const server=http.createServer((req,res)=>{
   assert.equal(db.games[0].status,'Suspended');assert.equal(db.games[1].status,'In Progress');
   assert.equal(db.games[1].away.abbreviation,'NU');assert.equal(db.teams.find(t=>t.name==='Nebraska').abbreviation,'NEB');
   assert.equal(db.games[0].away.teamId,db.games[1].away.teamId);
-  await page.getByRole('button',{name:'My Games',exact:true}).last().click();
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.getByRole('button',{name:'My Games',exact:true}).click();
   await page.getByRole('button',{name:/Test Bowl/}).click();
   await page.getByRole('heading',{name:'Test Bowl'}).waitFor();
   await context.setOffline(true);await page.reload();
@@ -65,3 +67,4 @@ const server=http.createServer((req,res)=>{
   console.log('PASS: offline cache, create game, duplicate identifier rejection, saved team search, game override, switch/restore, offline editing, history snapshot, POC key retention, mobile width.');
  }finally{await browser.close();server.close();}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1;});
+
