@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Football Possession Tracker",
   "short_name": "Possessions",
-  "description": "Offline counter proof of concept for Football Possession Tracker.",
+  "description": "Offline football possession tracking.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -13,3 +13,4 @@
     {"src":"./icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
   ]
 }
+
