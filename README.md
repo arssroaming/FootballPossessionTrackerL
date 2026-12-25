@@ -1,34 +1,27 @@
-# Football Possession Tracker — Phase 1, v1.0.0
+# Football Possession Tracker — Stage 1 (v1.1.0)
 
-This is the counter-only PWA. No football data, external services, accounts or build dependencies.
+Mobile-first, offline-first PWA. This is the first development checkpoint after the tested counter POC (v1.0.1), not the complete tracker.
 
-## Files
-- index.html — complete app, including styles and JavaScript
-- manifest.webmanifest — installation identity, icons and standalone launch
-- sw.js — offline caching and update logic
-- icons/ — 192px and 512px PNG icons
-- .nojekyll — optional GitHub Pages static publishing marker
+## Stage 1
+- New game setup with configurable rule set, game type, quarter length, date, neutral site, two team snapshots and distinct one-letter field identifiers.
+- Saved teams with offline case-insensitive substring/abbreviation lookup and recent-first ordering. Selecting a saved team allows per-game overrides without changing the saved team. The Teams section can add and edit master records.
+- Multiple games, automatic switching between In Progress and Suspended, and reopening the most recently active game after app relaunch.
+- Versioned local storage database with stable UUIDs, status, phase, current possession, history, lifecycle and export timestamp fields for subsequent stages.
+- Game mutations are written as one database snapshot before replacing the in-memory state. Invalid or unsupported database versions and conflicting writes fail closed rather than overwriting existing data. The original POC counter key is not changed.
 
-## Deployment (GitHub Pages)
-1. Create a new public GitHub repository named FootballPossessionTrackerL, with a README (initial commit).
-2. Unzip the download. Upload the files and icons folder to the root of the repo; do not upload the zip itself. Ensure index.html is in the repository root, not inside an extra folder. Commit.
-3. Settings > Pages > Build and deployment > Source: Deploy from a branch > main > /(root) > Save.
-4. Wait for Pages to publish. Use its HTTPS website URL (not the GitHub source URL).
-5. Open that URL directly in Google Chrome on Android. Wait for Offline cache: Ready. Use Install app if shown, or Chrome menu > Add to Home screen > Install (wording varies). Launch from the app icon and check Launch mode: Standalone.
+## PWA release
+The manifest installation identity, start URL, service-worker scope, icons, and manually applied update flow are retained from the POC. A release must change the HTML meta version, visible version, and SW version together. The worker refuses to prepare a release with mismatched versions. Publish matching files to the same HTTPS GitHub Pages path. Do not clear site data or uninstall the application.
 
-## Acceptance test
-- Open the hosted app and verify version 1.0.0 and Offline cache: Ready.
-- Install it and launch from its home-screen icon. Verify Standalone.
-- Add to 5, subtract to 4, reset and cancel. Counter should remain 4.
-- Close the app completely, launch again and verify 4.
-- Turn on airplane mode (also disable Wi-Fi if still active), close and relaunch.
-- Add twice to 6, close and relaunch offline; verify 6.
-- Restore connectivity.
-- When the next release is provided, publish it to the same repository/path. Press Check for update, wait for Apply update, then press it. Verify new version and value 6. Test offline again.
-- Verify reset Confirm returns counter to zero.
+## Testing
+Run `node tests/model.cjs` for data-model and JS parse tests (no external dependencies).
+An optional browser acceptance test is available as `node tests/stage1.cjs` with Node, Playwright and Chromium installed; set CHROMIUM_PATH to the browser executable as needed.
 
-## Update notes
-Keep the HTTPS origin, folder path, manifest ID, and local storage key stable. A future release changes the version in the index.html meta tag, visible version label, and sw.js VERSION. Publish both in the same commit. The worker caches a consistent version before allowing activation. GitHub Pages/CDN propagation may delay availability. If no update is found after publishing, retry later while online. Avoid clearing site data or deleting the app as part of the test.
+Android acceptance:
+1. Open the existing installed app online. Check for update, then Apply update when ready. Verify version 1.1.0 and Offline cache: Ready.
+2. Create a test game with Nebraska and Northwestern. Both default to N; verify distinct identifiers are required. Change Northwestern's identifier to W and create the game.
+3. Create another test game. Search for Nebraska by partial name or abbreviation; select it and change its abbreviation for this game. Verify saved Nebraska and the first game retain their original abbreviation.
+4. Open My Games and switch between both games. Verify the former game is suspended and the selected one is in progress.
+5. Close and reopen the application; verify the selected game resumes. Repeat in airplane mode and create or edit a saved team while offline.
 
-## Limitations
-Local storage is per browser profile/origin/path and is not cloud backup or cross-device sync. Browser data removal, device storage pressure, or a browser/profile change may remove access to the data. Home-screen installation behavior depends on the browser. A local file opened directly cannot exercise the PWA installation/service-worker features. Negative counter values are intentionally allowed. Source code is public on free GitHub Pages, but counter values are not transmitted to the host.
+## Scope and limitations
+Stage 2 adds live possession entry, edits and transition controls. Scoring, efficiency, history editing, special scenarios, finalization, exports and backup/restore are later checkpoints. Game setup and saved team records persist locally only; there is no cloud synchronization. Browser storage is not a substitute for backup. This version intentionally leaves the POC counter inaccessible from the tracker UI but does not remove its stored value. Test games cannot yet be deleted.
