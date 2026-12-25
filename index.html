@@ -4,78 +4,190 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#10152a">
-<meta name="app-version" content="1.0.1">
-<title>Possession Tracker • POC</title>
+<meta name="app-version" content="1.1.0">
+<title>Football Possession Tracker</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon-192.png">
 <style>
-:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#10152a;color:#f5f3ff;font-size:16px}
-*{box-sizing:border-box} body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
-main{width:min(100%,440px);display:grid;gap:20px} header{display:flex;align-items:center;gap:14px} header img{width:48px;height:48px;border-radius:12px} h1{font-size:1.2rem;margin:0;font-weight:750} header p{margin:4px 0 0;color:#b6b7d5;font-size:.85rem}
-.panel{border:1px solid #343b61;border-radius:26px;background:#191f39;padding:22px;display:grid;gap:18px;box-shadow:0 12px 36px #0004}
-.counter-label{margin:0;text-align:center;color:#c6c3e5;font-weight:600}
-output{display:block;text-align:center;font-size:clamp(2.1rem,13vw,5.5rem);font-weight:760;font-variant-numeric:tabular-nums;line-height:1.15;overflow-wrap:anywhere;letter-spacing:-.055em;min-height:1.2em}
-.controls{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-button{font:inherit;font-weight:700;cursor:pointer;border:0;border-radius:16px;min-height:54px;padding:12px;color:#f5f3ff;background:#303956;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-button:active{filter:brightness(.83);transform:translateY(1px)} button:focus-visible{outline:3px solid white;outline-offset:3px} button:disabled{opacity:.55;cursor:wait}
-.controls button{min-height:100px;font-size:2.5rem;display:grid;place-content:center;gap:0;line-height:1}
-.controls span{font-size:.83rem;margin-top:8px}.plus{background:#5579ee;color:#fff}.minus{background:#b9b1ff;color:#191535}
-.reset{border:1px solid #515878;background:transparent;color:#ddd9ff}.status{display:grid;gap:10px;padding:0 4px;font-size:.85rem;color:#c5c6de}.status-row{display:flex;justify-content:space-between;gap:12px}.status strong{text-align:right;font-weight:650;color:#e6e5ff}.ready{color:#95dfc1!important}.warning{color:#ffc2a8!important}.secondary{background:#303956}.message{font-size:.85rem;color:#c5c6de;line-height:1.4;margin:0;min-height:1.2em}
-[hidden]{display:none!important} dialog{width:min(calc(100% - 36px),380px);border:1px solid #535b80;border-radius:22px;background:#191f39;color:#f5f3ff;padding:24px} dialog::backdrop{background:#080a14b5} dialog h2{margin:0;font-size:1.3rem} dialog p{color:#cbcbe0;line-height:1.5} dialog form{display:grid;grid-template-columns:1fr 1fr;gap:10px}.danger{background:#eeb4c3;color:#321721}
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#10152a;color:#f5f7ff;font-size:16px;--panel:#191f39;--line:#394568;--muted:#b6c1db;--blue:#5579ee}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh}main{max-width:600px;margin:auto;padding:12px max(14px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+header{position:sticky;z-index:3;top:0;background:#10152a;border-bottom:1px solid var(--line);padding:max(10px,env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:12px}header h1{font-size:1.04rem;margin:0;flex:1}header .version{font-size:.75rem;color:var(--muted)}h2{font-size:1.3rem;margin:0 0 12px}h3{font-size:1rem;margin:0 0 8px}p{line-height:1.45;margin:8px 0}small,.muted{color:var(--muted);font-size:.85rem}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stack{display:grid;gap:10px}.row{display:flex;align-items:center;gap:10px}.row>*{min-width:0}.spread{justify-content:space-between}.grow{flex:1}
+button,input,select{font:inherit}button{min-height:48px;border:1px solid transparent;border-radius:10px;background:#303c5f;color:#fff;padding:10px 12px;font-weight:700;cursor:pointer;touch-action:manipulation}button.primary{background:var(--blue)}button.outline{border-color:var(--line);background:transparent}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #9cc2ff;outline-offset:2px}button.full{width:100%}button.menu{font-size:1.4rem;width:48px;min-width:48px;padding:4px}
+nav{background:var(--panel);border-bottom:1px solid var(--line);display:grid;gap:6px;padding:10px 14px}nav button{text-align:left}label{display:grid;gap:5px;font-size:.88rem;font-weight:650;min-width:0}input,select{width:100%;min-height:46px;border:1px solid #526184;border-radius:8px;padding:9px;background:#121a30;color:#fff}input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--blue)}label.check{display:flex;align-items:center;gap:9px;min-height:44px}.suggestions{display:grid;gap:5px;max-height:180px;overflow:auto}.suggestions button{text-align:left;font-size:.9rem;min-height:44px}.suggestions:empty{display:none}
+.status{font-size:.82rem;color:var(--muted);display:grid;gap:8px}.status-row{display:flex;justify-content:space-between;gap:10px}.ready{color:#95dfc1}.warning,.error{color:#ffb7a8}.error{font-size:.86rem;line-height:1.4}.message{font-size:.85rem;color:var(--muted);min-height:1.2em}.score{text-align:center;min-width:0}.score strong{display:block;font-size:2.4rem;font-variant-numeric:tabular-nums;line-height:1.1}.score .team{font-weight:750;overflow-wrap:anywhere}.game-card{display:grid;gap:5px;width:100%;text-align:left;margin-bottom:8px}.game-card span{font-weight:400;color:var(--muted);font-size:.83rem}.notice{border-left:3px solid var(--blue);padding-left:10px;color:var(--muted);font-size:.9rem}.update-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.update-bar p{flex:1;min-width:150px}footer{margin-top:14px}[hidden]{display:none!important}
 </style>
 </head>
 <body>
+<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.1.0</span></header>
+<nav id="menu" hidden aria-label="Main navigation"><button data-view="current">Current Game</button><button data-view="games">My Games</button><button data-view="teams">Teams</button><button data-view="settings">Settings</button></nav>
 <main>
-<header><img src="./icons/icon-192.png" alt=""><div><h1>Possession Tracker</h1><p>Proof of concept · Counter</p></div></header>
-<section class="panel" aria-label="Counter controls">
-<p class="counter-label">Saved counter</p>
-<output id="count" aria-live="polite">0</output>
-<div class="controls"><button type="button" id="minus" class="minus" aria-label="Decrement">−<span>Subtract 1</span></button><button type="button" id="plus" class="plus" aria-label="Increment">+<span>Add 1</span></button></div>
-<button type="button" id="reset" class="reset">Reset counter</button>
-<p class="message" id="save" role="status">Loading saved value…</p>
-</section>
-<div class="status">
-<div class="status-row"><span>Version</span><strong id="version">1.0.1</strong></div>
-<div class="status-row"><span>Launch mode</span><strong id="mode">Checking…</strong></div>
-<div class="status-row"><span>Offline cache</span><strong id="offline">Preparing…</strong></div>
+<div id="storageError" class="panel error" role="alert" hidden></div>
+<div id="screen"></div>
+<footer class="panel status">
 <div class="status-row"><span>Network</span><strong id="network">Checking…</strong></div>
-<button class="secondary" id="install" hidden>Install app</button>
-<button class="secondary" id="update">Check for update</button>
-<button class="plus" id="apply" hidden>Apply update</button>
+<div class="status-row"><span>Offline cache</span><strong id="offline">Preparing…</strong></div>
+<div class="status-row"><span>Launch mode</span><strong id="mode">Checking…</strong></div>
+<div class="status-row"><span>Storage</span><strong id="storageStatus">Checking…</strong></div>
+<button class="outline" id="install" hidden>Install app</button>
+<button class="outline" id="update">Check for update</button>
+<button class="primary" id="apply" hidden>Apply update</button>
 <p class="message" id="updateMessage" role="status"></p>
-</div>
+</footer>
 </main>
-<dialog id="confirmReset"><h2>Reset counter?</h2><p>This will set your saved counter to zero.</p><form method="dialog"><button value="cancel" autofocus>Cancel</button><button class="danger" value="reset">Reset</button></form></dialog>
-<script>
+<script id="model">
 'use strict';
-const $ = id => document.getElementById(id);
-const key = 'football-possession-poc:counter:' + new URL('./', location.href).pathname;
-let count = 0;
-function render(){ $('count').textContent = String(count); }
-function saved(msg, ok){ $('save').textContent = msg; $('save').classList.toggle('warning', !ok); }
-try {
-  const raw = localStorage.getItem(key);
-  if (raw !== null) {
-    const value = Number(raw);
-    if (Number.isSafeInteger(value) && raw !== '') count = value;
-    else throw new Error('Invalid saved counter');
-  }
-  // Test write access and persist initial state.
-  localStorage.setItem(key, String(count));
-  saved('Saved on this device.', true);
-} catch { saved('Storage unavailable or invalid. Changes may not survive closing the app.', false); }
-render();
-function change(next){
-  if (!Number.isSafeInteger(next)) return;
-  count = next; render();
-  try { localStorage.setItem(key, String(count)); saved('Saved on this device.', true); }
-  catch { saved('Could not save. Keep the app open to avoid losing changes.', false); }
+const SCHEMA_VERSION = 1;
+const GAME_TYPES = ['Regular','Bowl','Playoff','Conference Championship','National Championship','Preseason','Exhibition','Other'];
+const RULE_SETS = ['College','Pro','Indoor','Canadian','Other'];
+const DEFAULTS = Object.freeze({ruleSet:'College',gameType:'Regular',quarterLength:15,kickoffTouchback:25,patResult:'Good',patAttempt:1,precision:1});
+const uid = () => crypto.randomUUID();
+const now = () => new Date().toISOString();
+const localDate = () => {const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+const clean = s => String(s??'').trim();
+const lower = s => clean(s).toLocaleLowerCase();
+const initial = () => ({schemaVersion:SCHEMA_VERSION,revision:0,settings:{...DEFAULTS},teams:[],games:[],activeGameId:null});
+function parseDatabase(raw){
+  if(raw===null) return initial();
+  const db=JSON.parse(raw);
+  if(!db || db.schemaVersion!==SCHEMA_VERSION || !Number.isInteger(db.revision) || !Array.isArray(db.teams) || !Array.isArray(db.games) || !db.settings || typeof db.settings!=='object') throw Error('Unsupported or damaged database. Existing data has not been changed.');
+  return db;
 }
-$('minus').onclick = () => change(count - 1);
-$('plus').onclick = () => change(count + 1);
-$('reset').onclick = () => { $('confirmReset').returnValue = 'cancel'; $('confirmReset').showModal(); };
-$('confirmReset').addEventListener('close', () => { if ($('confirmReset').returnValue === 'reset') change(0); });
-window.addEventListener('storage', e => { if(e.key === key && e.newValue !== null && Number.isSafeInteger(Number(e.newValue))){count=Number(e.newValue);render();} });
+function teamMatches(teams, query){
+  const q=lower(query);
+  return teams.filter(t=>!q||lower(t.name).includes(q)||lower(t.abbreviation).includes(q))
+    .sort((a,b)=>(b.lastUsedAt||'').localeCompare(a.lastUsedAt||'')||a.name.localeCompare(b.name)).slice(0,8);
+}
+function firstIdentifier(name){return clean(name).match(/[a-z]/i)?.[0].toUpperCase()||'';}
+function validateTeam(team){
+  if(!clean(team.name)||!clean(team.abbreviation)) throw Error('Enter both a team name and abbreviation.');
+}
+function validateGame(form){
+  if(!GAME_TYPES.includes(form.gameType)||!RULE_SETS.includes(form.ruleSet)) throw Error('Select a valid game type and rule set.');
+  if(!Number.isInteger(form.quarterLength)||form.quarterLength<1||form.quarterLength>60) throw Error('Quarter length must be a whole number from 1 to 60 minutes.');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) throw Error('Choose a game date.');
+  for(const t of [form.away,form.home]){
+    validateTeam(t);
+    if(!/^[A-Z]$/.test(t.identifier)) throw Error('Each field identifier must be a single letter.');
+  }
+  if(form.away.identifier===form.home.identifier) throw Error('Choose distinct field identifiers for the two teams.');
+}
+function snapshotTeam(db,input){
+  validateTeam(input);
+  const name=clean(input.name),abbreviation=clean(input.abbreviation).toUpperCase();
+  let t=input.teamId ? db.teams.find(x=>x.id===input.teamId) : db.teams.find(x=>lower(x.name)===lower(name));
+  if(!t){t={id:uid(),name,abbreviation,createdAt:now(),lastUsedAt:null};db.teams.push(t);}
+  t.lastUsedAt=now();
+  return {teamId:t.id,name,abbreviation,identifier:input.identifier};
+}
+function activateGame(db,id){
+  const game=db.games.find(g=>g.id===id);
+  if(!game||game.status==='Completed')throw Error('This game cannot be activated.');
+  for(const g of db.games)if(g.id!==id&&g.status==='In Progress')g.status='Suspended';
+  game.status='In Progress';game.lastActiveAt=now();db.activeGameId=id;
+}
+function createGame(db,form){
+  validateGame(form);
+  const away=snapshotTeam(db,form.away),home=snapshotTeam(db,form.home);
+  if(away.teamId===home.teamId)throw Error('Choose two different teams.');
+  const timestamp=now();
+  const game={id:uid(),name:clean(form.name),date:form.date,gameType:form.gameType,ruleSet:form.ruleSet,quarterLength:form.quarterLength,neutralSite:!!form.neutralSite,away,home,status:'In Progress',createdAt:timestamp,updatedAt:timestamp,lastActiveAt:timestamp,phase:'between',currentPossession:null,history:[],lifecycle:[],notes:[],lastExportAt:null};
+  db.games.push(game);activateGame(db,game.id);return game;
+}
+function saveTeam(db,input,id){
+  validateTeam(input);
+  const name=clean(input.name),abbreviation=clean(input.abbreviation).toUpperCase();
+  if(db.teams.some(t=>t.id!==id&&lower(t.name)===lower(name)))throw Error('A team with that name already exists.');
+  if(id){const t=db.teams.find(t=>t.id===id);if(!t)throw Error('Team not found.');Object.assign(t,{name,abbreviation});}
+  else db.teams.push({id:uid(),name,abbreviation,createdAt:now(),lastUsedAt:null});
+}
+</script>
+<script id="ui">
+'use strict';
+const $ = id=>document.getElementById(id);
+const root=$('screen');
+const key='football-possession-tracker:database:'+new URL('./',location.href).pathname;
+let db=initial(), lastRaw=null, storageBlocked=false, view='current';
+const esc = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const gameTitle=g=>g.name||g.away.name+' at '+g.home.name;
+const gameLabel=g=>g.away.abbreviation+' vs '+g.home.abbreviation;
+function storageError(message){storageBlocked=true;$('storageError').hidden=false;$('storageError').textContent=message;$('storageStatus').textContent='Blocked';$('storageStatus').className='warning';}
+function storageOK(){$('storageStatus').textContent='Saved on device';$('storageStatus').className='ready';}
+try{
+  lastRaw=localStorage.getItem(key);db=parseDatabase(lastRaw);
+  if(lastRaw===null){lastRaw=JSON.stringify(db);localStorage.setItem(key,lastRaw);}
+  storageOK();
+}catch(e){storageError('Storage could not be opened. '+e.message);}
+function commit(fn){
+  if(storageBlocked)throw Error('Storage is blocked. Reload the app before making changes.');
+  const next=structuredClone(db);const result=fn(next);next.revision++;
+  try{
+    if(localStorage.getItem(key)!==lastRaw)throw Error('Data changed in another window. Reload before making changes.');
+    const raw=JSON.stringify(next);localStorage.setItem(key,raw);lastRaw=raw;db=next;storageOK();return result;
+  }catch(e){storageError('Changes were not saved. '+e.message);throw e;}
+}
+addEventListener('storage',e=>{if(e.key===key&&e.newValue!==lastRaw)storageError('Data changed in another window. Close that window and reload this app before editing.');});
+function go(next){view=next;$('menu').hidden=true;$('menuButton').setAttribute('aria-expanded','false');render();window.scrollTo(0,0);}
+$('menuButton').onclick=()=>{$('menu').hidden=!$('menu').hidden;$('menuButton').setAttribute('aria-expanded',String(!$('menu').hidden));};
+$('menu').onclick=e=>{if(e.target.dataset.view)go(e.target.dataset.view);};
+const options=(entries,selected)=>entries.map(v=>'<option'+(v===selected?' selected':'')+'>'+esc(v)+'</option>').join('');
+function showError(e,id='formError'){const el=$(id);if(el)el.textContent=e.message;}
+function render(){
+  if(view==='setup')return renderSetup();
+  if(view==='games')return renderGames();
+  if(view==='teams')return renderTeams();
+  if(view==='settings')return renderSettings();
+  renderCurrent();
+}
+function renderCurrent(){
+  const game=db.games.find(g=>g.id===db.activeGameId&&g.status==='In Progress');
+  if(!game){root.innerHTML='<section class="panel stack"><h2>Current Game</h2><p class="muted">No active game.</p><button id="newGame" class="primary">New Game</button><button id="browseGames" class="outline">My Games</button></section>'; $('newGame').onclick=()=>go('setup');$('browseGames').onclick=()=>go('games');return;}
+  root.innerHTML='<section class="panel"><h2>'+esc(gameTitle(game))+'</h2><div class="muted">'+esc(game.gameType+' · '+game.ruleSet+' · '+game.date)+'</div><div class="grid" style="margin-top:15px">'+[game.away,game.home].map((t,i)=>'<div class="score"><small>'+(i?'Home':'Away')+'</small><div class="team">'+esc(t.abbreviation)+'</div><strong>0</strong><small>'+esc(t.name)+' · '+esc(t.identifier)+'</small></div>').join('')+'</div></section><section class="panel stack"><h3>Game created</h3><p class="notice">Ready for Stage 2: starting and tracking possessions. No offensive possessions have been recorded.</p><button id="games" class="primary">My Games</button></section>';
+  $('games').onclick=()=>go('games');
+}
+function renderGames(){
+  const games=[...db.games].sort((a,b)=>b.lastActiveAt.localeCompare(a.lastActiveAt));
+  root.innerHTML='<div class="row spread" style="margin-bottom:12px"><h2 style="margin:0">My Games</h2><button id="newGame" class="primary">New Game</button></div><div id="formError" class="error" role="alert"></div>'+ (games.length?games.map(g=>'<button class="game-card" data-game="'+esc(g.id)+'">'+esc(gameTitle(g))+'<span>'+esc(gameLabel(g)+' · '+g.date+' · '+g.status)+'</span></button>').join(''):'<p class="muted">No games yet.</p>');
+  $('newGame').onclick=()=>go('setup');
+  root.querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>{try{commit(d=>activateGame(d,b.dataset.game));go('current');}catch(e){showError(e);}});
+}
+function teamFields(side,label){
+  return '<section class="panel"><h3>'+label+'</h3><div class="stack"><label>Team name<input id="'+side+'Name" required maxlength="100" autocomplete="off" placeholder="Search or enter a team"></label><div id="'+side+'Suggestions" class="suggestions"></div><div class="grid"><label>Abbreviation<input id="'+side+'Abbr" required maxlength="12" autocapitalize="characters"></label><label>Field identifier<input id="'+side+'Id" required maxlength="1" autocapitalize="characters"></label></div><small id="'+side+'Linked">New teams are saved when the game is created.</small><button type="button" class="outline" id="'+side+'Detach" hidden>Use as a new team</button></div></section>';
+}
+function renderSetup(){
+  const s=db.settings;
+  root.innerHTML='<h2>New Game</h2><form id="gameForm"><section class="panel stack"><label>Game name (optional)<input id="gameName" maxlength="100" placeholder="e.g. Poinsettia Bowl"></label><div class="grid"><label>Game type<select id="gameType">'+options(GAME_TYPES,s.gameType)+'</select></label><label>Game date<input id="gameDate" type="date" required value="'+localDate()+'"></label></div><div class="grid"><label>Rule set<select id="rules">'+options(RULE_SETS,s.ruleSet)+'</select></label><label>Quarter length (min)<input id="quarter" type="number" min="1" max="60" step="1" required value="'+esc(s.quarterLength)+'"></label></div><label class="check"><input id="neutral" type="checkbox">Neutral site</label></section>'+teamFields('away','Away team')+teamFields('home','Home team')+'<p id="fieldAlert" class="error" role="status"></p><p id="formError" class="error" role="alert"></p><div class="grid"><button type="button" id="cancel" class="outline">Cancel</button><button type="submit" class="primary"'+(storageBlocked?' disabled':'')+'>Create Game</button></div></form>';
+  const picks={away:null,home:null};
+  const checkIds=()=>{$('fieldAlert').textContent=$('awayId').value&&$('awayId').value.toUpperCase()===$('homeId').value.toUpperCase()?'Both field identifiers match. Change one before creating the game.':'';};
+  for(const side of ['away','home']){
+    const name=$(side+'Name'),abbr=$(side+'Abbr'),ident=$(side+'Id'),suggestions=$(side+'Suggestions'),linked=$(side+'Linked');
+    const detach=$(side+'Detach');detach.onclick=()=>{picks[side]=null;detach.hidden=true;linked.textContent='New teams are saved when the game is created.';refresh();};
+    const refresh=()=>{const list=teamMatches(db.teams,name.value);suggestions.replaceChildren();for(const t of list){const b=document.createElement('button');b.type='button';b.textContent=t.name+' ('+t.abbreviation+')';b.onclick=()=>{picks[side]=t.id;detach.hidden=false;name.value=t.name;abbr.value=t.abbreviation;ident.value=firstIdentifier(t.name);linked.textContent='Saved team selected. Edits here apply only to this game.';suggestions.replaceChildren();checkIds();};suggestions.append(b);}};
+    name.addEventListener('focus',refresh);
+    name.addEventListener('input',()=>{ident.value=firstIdentifier(name.value);refresh();checkIds();});
+    name.addEventListener('blur',()=>setTimeout(()=>{if(!suggestions.contains(document.activeElement))suggestions.replaceChildren();},180));
+    abbr.addEventListener('input',()=>abbr.value=abbr.value.toUpperCase());
+    ident.addEventListener('input',()=>{ident.value=ident.value.toUpperCase();checkIds();});
+  }
+  const team=side=>({teamId:picks[side],name:$(side+'Name').value,abbreviation:$(side+'Abbr').value,identifier:clean($(side+'Id').value).toUpperCase()});
+  $('gameForm').onsubmit=e=>{e.preventDefault();try{commit(d=>createGame(d,{name:$('gameName').value,date:$('gameDate').value,gameType:$('gameType').value,ruleSet:$('rules').value,quarterLength:Number($('quarter').value),neutralSite:$('neutral').checked,away:team('away'),home:team('home')}));go('current');}catch(e){showError(e);}};
+  $('cancel').onclick=()=>go('games');
+}
+function renderTeams(editId=null){
+  const editing=db.teams.find(t=>t.id===editId);
+  root.innerHTML='<h2>Teams</h2><form id="teamForm" class="panel stack"><h3>'+(editing?'Edit saved team':'Add saved team')+'</h3><label>Name<input id="teamName" required maxlength="100" value="'+esc(editing?.name)+'"></label><label>Abbreviation<input id="teamAbbr" required maxlength="12" value="'+esc(editing?.abbreviation)+'"></label><p class="muted">Changes to saved teams do not change existing games.</p><div id="formError" class="error" role="alert"></div><button class="primary"'+(storageBlocked?' disabled':'')+'>'+(editing?'Save Changes':'Add Team')+'</button>'+(editing?'<button type="button" id="cancelTeam">Cancel</button>':'')+'</form><div id="teamList"></div>';
+  const list=$('teamList');for(const t of [...db.teams].sort((a,b)=>a.name.localeCompare(b.name))){const b=document.createElement('button');b.className='game-card';b.textContent=t.name+' ('+t.abbreviation+')';b.onclick=()=>renderTeams(t.id);list.append(b);}
+  if(!db.teams.length)list.textContent='No saved teams yet.';
+  $('teamForm').onsubmit=e=>{e.preventDefault();try{commit(d=>saveTeam(d,{name:$('teamName').value,abbreviation:$('teamAbbr').value},editId));renderTeams();}catch(e){showError(e);}};
+  if(editing)$('cancelTeam').onclick=()=>renderTeams();
+}
+function renderSettings(){
+  const s=db.settings;
+  root.innerHTML='<h2>Settings</h2><form id="settingsForm" class="panel stack"><h3>New game defaults</h3><label>Rule set<select id="defaultRules">'+options(RULE_SETS,s.ruleSet)+'</select></label><label>Game type<select id="defaultType">'+options(GAME_TYPES,s.gameType)+'</select></label><label>Quarter length (min)<input id="defaultQuarter" type="number" required min="1" max="60" step="1" value="'+esc(s.quarterLength)+'"></label><div id="formError" class="error" role="alert"></div><button class="primary"'+(storageBlocked?' disabled':'')+'>Save Defaults</button><p class="muted">Tracking-specific settings will be enabled with possession and scoring controls.</p></form>';
+  $('settingsForm').onsubmit=e=>{e.preventDefault();try{commit(d=>Object.assign(d.settings,{ruleSet:$('defaultRules').value,gameType:$('defaultType').value,quarterLength:Number($('defaultQuarter').value)}));$('formError').textContent='Defaults saved.';}catch(e){showError(e);}};
+}
+render();
+</script>
+<script id="pwa">
 function showNetwork(){ $('network').textContent = navigator.onLine ? 'Online' : 'Offline'; }
 showNetwork(); addEventListener('online', showNetwork); addEventListener('offline', showNetwork);
 const standalone = matchMedia('(display-mode: standalone)');
@@ -93,7 +205,7 @@ function offlineStatus(){
 }
 function showWaiting(){
   if(!registration?.waiting) return;
-  $('apply').hidden=false; $('updateMessage').textContent='A new version is ready. Your counter will be kept.';
+  $('apply').hidden=false; $('updateMessage').textContent='A new version is ready. Your saved games will be kept.';
 }
 function watch(worker){
   if(!worker) return;
@@ -128,6 +240,7 @@ if('serviceWorker' in navigator){
     navigator.serviceWorker.ready.then(offlineStatus);
   }).catch(()=>{ $('offline').textContent='Setup failed'; $('offline').classList.add('warning'); $('updateMessage').textContent='Open the hosted HTTPS page and try again.'; });
 } else { $('offline').textContent='Not supported'; $('offline').classList.add('warning'); }
+
 </script>
 </body>
 </html>
