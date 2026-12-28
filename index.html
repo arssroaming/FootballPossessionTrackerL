@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#10152a">
-<meta name="app-version" content="1.2.0">
+<meta name="app-version" content="1.3.0">
 <title>Football Possession Tracker</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon-192.png">
@@ -18,10 +18,12 @@ nav{background:var(--panel);border-bottom:1px solid var(--line);display:grid;gap
 
 .scoreboard h2{margin-bottom:4px}.scoregrid{margin-top:12px}.scoregrid .score{border:1px solid var(--line);border-radius:10px;padding:9px 5px;display:grid;gap:3px;align-content:start}.scoregrid .possession-owner{border:2px solid #86a2ff;padding:8px 4px;background:#243454}.score .teamname{overflow-wrap:anywhere;min-height:1.2em}.eff{font-size:.85rem;font-weight:700;font-variant-numeric:tabular-nums}.eff-label{display:block;text-align:center;margin-top:9px}.pos-summary{display:grid;grid-template-columns:1fr .8fr 1fr;gap:7px;text-align:center}.pos-summary>div{display:grid;gap:4px;background:#131b31;border-radius:9px;padding:10px 4px}.pos-summary span{font-size:.72rem;color:var(--muted)}.pos-summary strong{font-size:1.55rem;font-variant-numeric:tabular-nums}.actions button,.big-action{min-height:64px}.entry-panel{padding:10px;display:grid;gap:6px;margin-bottom:8px}.entry-panel h3,.history-item h3{margin:0}.entry-panel h4{font-size:.8rem;color:var(--muted);margin:3px 0 0}.entry-value{font-size:1.33rem;font-weight:800;color:#b6c8ff;font-variant-numeric:tabular-nums;white-space:nowrap}.presets{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:5px}.preset{padding:5px 2px;min-height:46px;overflow-wrap:anywhere;border:1px solid var(--line)}.preset[aria-pressed=true]{background:#5579ee;border-color:#a7bbff;box-shadow:inset 0 0 0 1px #c4d1ff}.preset:disabled{opacity:.42}.kickoff-options{display:flex;flex-wrap:wrap;column-gap:14px}.kickoff-options .check{font-size:.83rem;min-height:36px;gap:6px}.entry-actions{position:sticky;bottom:0;padding:8px 0 max(8px,env(safe-area-inset-bottom));background:#10152a;z-index:2}.entry-actions button{min-height:54px}.history-item{margin-top:8px}.history-item p{white-space:pre-wrap;overflow-wrap:anywhere}.app-status summary{cursor:pointer;min-height:32px;font-weight:650;display:list-item}.app-status .status{margin-top:8px}.app-status .message:empty{display:none}
 @media(max-width:360px){main{padding-left:9px;padding-right:9px}.presets{gap:3px}.preset{font-size:.95rem}.entry-panel{padding:8px}.entry-value{font-size:1.2rem}}
+
+.outcome-grid{gap:6px}.outcome-grid .preset{min-height:50px;padding:8px 5px}.end-start h3{margin-bottom:6px}.detail-group{display:grid;gap:5px}.detail-group h4{font-size:.83rem;color:var(--muted);margin:0}.detail-group .preset{min-height:50px;padding:7px 3px}.pat-heading{font-size:.95rem;font-weight:750;margin-top:5px}.score-preview{background:#142846;border:1px solid #5676ae;border-radius:10px;padding:10px;display:grid;gap:4px}.score-preview strong{font-variant-numeric:tabular-nums}.score-line{color:#b6c8ff;font-size:.88rem;font-weight:650;margin-top:5px}#outcomeChosen h3{margin:4px 0 0}
 </style>
 </head>
 <body>
-<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.2.0</span></header>
+<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.3.0</span></header>
 <nav id="menu" hidden aria-label="Main navigation"><button data-view="current">Current Game</button><button data-view="games">My Games</button><button data-view="teams">Teams</button><button data-view="settings">Settings</button></nav>
 <main>
 <div id="storageError" class="panel error" role="alert" hidden></div>
@@ -103,9 +105,8 @@ function saveTeam(db,input,id){
   if(id){const t=db.teams.find(t=>t.id===id);if(!t)throw Error('Team not found.');Object.assign(t,{name,abbreviation});}
   else db.teams.push({id:uid(),name,abbreviation,createdAt:now(),lastUsedAt:null});
 }
-// Stage 2: regulation possession entry and non-scoring transitions.
+// Regulation possession entry and scoring.
 // Keep the v1 storage schema: existing games already contain phase, history and currentPossession.
-const STAGE2_OUTCOMES = ['Punt','Turnover on Downs','Kneel'];
 const clamp = (x,min,max)=>Math.min(max,Math.max(min,x));
 const otherTeam = (g,id)=>id===g.away.teamId?g.home.teamId:g.away.teamId;
 const gameTeam = (g,id)=>[g.away,g.home].find(t=>t.teamId===id);
@@ -115,7 +116,11 @@ function fieldLabel(g,p){return p.yardLine===50?'50':(gameTeam(g,p.fieldSideId)?
 function newPossessionDraft(g,settings){
   const last=lastPossession(g);
   const teamId=last?otherTeam(g,last.teamId):g.away.teamId;
-  return {teamId,fieldSideId:teamId,yardLine:clamp(settings.kickoffTouchback??25,1,50),quarter:last?.quarter??1,clockSeconds:last?.clockSeconds??g.quarterLength*60,followingKickoff:!last,kickoffTouchback:!last};
+  const halftime=last?.outcome==='End of Half'&&last.quarter<=2;
+  const followingKickoff=!last||halftime||last?.outcome==='Touchdown'||last?.outcome==='Field Goal Made'||last?.defensiveTouchdown===true;
+  const quarter=halftime?3:(last?.scoringQuarter??last?.quarter??1);
+  const clockSeconds=last&&quarter===last.quarter?last.clockSeconds:g.quarterLength*60;
+  return {teamId,fieldSideId:teamId,yardLine:clamp(settings.kickoffTouchback??25,1,50),quarter,clockSeconds,followingKickoff,kickoffTouchback:followingKickoff};
 }
 function applyTouchback(p,settings){
   p.fieldSideId=p.teamId;p.yardLine=clamp(settings.kickoffTouchback??25,1,50);
@@ -176,12 +181,53 @@ function editPossession(d,id,p){
   Object.assign(g.currentPossession,possessionFields(p),{updatedAt:timestamp});
   g.updatedAt=timestamp;
 }
-function endPossession(d,id,possessionId,outcome,notes){
+const OUTCOMES = ['Touchdown','Field Goal Made','Field Goal Missed','Punt','Interception','Fumble Lost','Turnover on Downs','Safety','Kneel','End of Half','End of Game'];
+const PAT_RESULTS = ['Good','Bad','Not Attempted'];
+const TD_TYPES = ['Run','Pass'];
+const isTurnover = outcome=>outcome==='Interception'||outcome==='Fumble Lost';
+const hasTouchdown = (outcome,details)=>outcome==='Touchdown'||(isTurnover(outcome)&&details.defensiveTouchdown===true);
+const isScoringOutcome = (outcome,details)=>hasTouchdown(outcome,details)||outcome==='Field Goal Made'||outcome==='Safety';
+function newOutcomeDetails(settings,p){
+  return {tdType:null,defensiveTouchdown:null,patAttempt:settings.patAttempt===2?2:1,patResult:PAT_RESULTS.includes(settings.patResult)?settings.patResult:'Good',scoringQuarter:p.quarter};
+}
+function calculateOutcome(g,p,outcome,details={}){
+  if(!OUTCOMES.includes(outcome))throw Error('Select a supported outcome.');
+  if(!gameTeam(g,p.teamId))throw Error('Invalid possessing team.');
+  const result={outcome,tdType:null,defensiveTouchdown:null,patAttempt:null,patResult:null,scoringQuarter:null,scoringTeamId:null,actualPoints:0,offensivePoints:0,potentialPoints:outcome==='Kneel'?0:7};
+  if(outcome==='Touchdown'){
+    if(!TD_TYPES.includes(details.tdType))throw Error('Select Run or Pass.');
+    result.tdType=details.tdType;
+  }
+  if(isTurnover(outcome)){
+    if(typeof details.defensiveTouchdown!=='boolean')throw Error('Select whether the turnover was returned for a touchdown.');
+    result.defensiveTouchdown=details.defensiveTouchdown;
+  }
+  if(hasTouchdown(outcome,details)){
+    if(!PAT_RESULTS.includes(details.patResult))throw Error('Select the PAT result.');
+    if(details.patResult!=='Not Attempted'&&details.patAttempt!==1&&details.patAttempt!==2)throw Error('Select a 1-point or 2-point attempt.');
+    result.patResult=details.patResult;
+    result.patAttempt=details.patResult==='Not Attempted'?null:details.patAttempt;
+    result.actualPoints=6+(result.patResult==='Good'?result.patAttempt:0);
+    result.scoringTeamId=outcome==='Touchdown'?p.teamId:otherTeam(g,p.teamId);
+    result.offensivePoints=outcome==='Touchdown'?result.actualPoints:0;
+  }else if(outcome==='Field Goal Made'){
+    result.actualPoints=3;result.offensivePoints=3;result.scoringTeamId=p.teamId;
+  }else if(outcome==='Safety'){
+    result.actualPoints=2;result.scoringTeamId=otherTeam(g,p.teamId);
+  }
+  if(result.actualPoints>0){
+    const q=details.scoringQuarter??p.quarter;
+    if(!Number.isInteger(q)||q<p.quarter||q>4)throw Error('Select a valid scoring quarter at or after the possession started.');
+    result.scoringQuarter=q;
+  }
+  return result;
+}
+function endPossession(d,id,possessionId,outcome,notes,details={}){
   const g=activeGameEdit(d,id);
   if(g.phase!=='possessing'||g.currentPossession?.id!==possessionId)throw Error('This possession is no longer active.');
-  if(!STAGE2_OUTCOMES.includes(outcome))throw Error('Select a supported outcome.');
+  const scoring=calculateOutcome(g,g.currentPossession,outcome,details);
   const timestamp=now();
-  const record={...g.currentPossession,outcome,notes:clean(notes),endedAt:timestamp,updatedAt:timestamp,scoringQuarter:null,scoringTeamId:null,actualPoints:0,offensivePoints:0,potentialPoints:outcome==='Kneel'?0:7};
+  const record={...g.currentPossession,...scoring,notes:clean(notes),endedAt:timestamp,updatedAt:timestamp};
   g.history.push(record);
   g.currentPossession=null;g.phase='between';g.updatedAt=timestamp;
   return record;
@@ -256,7 +302,7 @@ function renderCurrent(){
   const p=game.currentPossession,last=lastPossession(game);
   root.innerHTML=scoreboard(game)+(p
     ?'<section class="panel stack"><h3>Current possession · '+esc(gameTeam(game,p.teamId).abbreviation)+'</h3><small>At start of possession</small>'+possessionSummary(game,p)+(p.followingKickoff?'<small>Kickoff'+(p.kickoffTouchback?' · Touchback':'')+'</small>':'')+'<div class="grid actions"><button id="editPossession" class="outline"'+(storageBlocked?' disabled':'')+'>Edit</button><button id="endPossession" class="primary"'+(storageBlocked?' disabled':'')+'>End Possession</button></div></section>'
-    :'<section class="panel stack"><h3>'+(last?'Between possessions':'Ready to start')+'</h3>'+(last?'<p class="muted">Last: '+esc(gameTeam(game,last.teamId).abbreviation)+' · '+esc(last.outcome)+'</p>':'')+'<button class="primary full big-action" id="startPossession"'+(storageBlocked?' disabled':'')+'>Start '+(last?'Next ':'')+'Possession</button></section>')
+    :'<section class="panel stack"><h3>'+(last?'Between possessions':'Ready to start')+'</h3>'+(last?'<p class="muted">Last: '+esc(gameTeam(game,last.teamId).abbreviation)+' · '+esc(outcomeHistoryLabel(last))+'</p>':'')+'<button class="primary full big-action" id="startPossession"'+(storageBlocked?' disabled':'')+'>Start '+(last?'Next ':'')+'Possession</button></section>')
     +'<button class="outline full" id="history">Possession History ('+game.history.length+')</button>';
   if(p){$('editPossession').onclick=()=>go('edit-possession');$('endPossession').onclick=()=>go('end-possession');}
   else $('startPossession').onclick=()=>go('start-possession');
@@ -329,22 +375,76 @@ function renderPossessionEditor(edit){
   $('confirmPossession').onclick=()=>{try{commit(d=>edit?editPossession(d,game.id,draft):startPossession(d,game.id,draft));go('current');}catch(e){showError(e);}};
   refresh();
 }
+function outcomeHistoryLabel(p){
+  if(p.outcome==='Touchdown'&&p.tdType)return p.outcome+' · '+p.tdType;
+  if(isTurnover(p.outcome)&&p.defensiveTouchdown)return p.outcome+' · Defensive TD';
+  return p.outcome;
+}
+function scoringHistoryLabel(g,p){
+  if(!p.actualPoints)return '';
+  const team=gameTeam(g,p.scoringTeamId);
+  let text=(team?.abbreviation||'?')+' +'+p.actualPoints+' · Q'+p.scoringQuarter;
+  if(p.patResult)text+=' · '+(p.patResult==='Not Attempted'?'PAT not attempted':p.patAttempt+'-point PAT '+p.patResult.toLowerCase());
+  return text;
+}
 function renderEndPossession(){
   const g=activeGame(),p=g?.currentPossession;
   if(!p){go('current');return;}
-  root.innerHTML='<h2>End Possession</h2><section class="panel"><h3>'+esc(gameTeam(g,p.teamId).abbreviation)+'</h3>'+possessionSummary(g,p)+'</section>'
-    +'<section class="panel stack"><h3>Outcome</h3><div id="outcomes" class="stack">'+STAGE2_OUTCOMES.map(o=>'<button class="preset" data-outcome="'+esc(o)+'" aria-pressed="false">'+esc(o)+'</button>').join('')+'</div><label>Notes (optional)<textarea id="outcomeNotes" rows="2" maxlength="2000"></textarea></label><p class="muted">Scoring and other outcomes will be added in Stage 3.</p></section>'
+  root.innerHTML='<h2>End Possession</h2><section class="panel end-start"><h3>'+esc(gameTeam(g,p.teamId).abbreviation)+'</h3>'+possessionSummary(g,p)+'</section>'
+    +'<section class="panel stack"><div id="outcomePicker"><h3>Outcome</h3><div id="outcomes" class="grid outcome-grid">'+OUTCOMES.map(o=>'<button class="preset" data-outcome="'+esc(o)+'" aria-pressed="false">'+esc(o)+'</button>').join('')+'</div></div>'
+    +'<div id="outcomeChosen" hidden class="row spread"><div><small>Outcome</small><h3 id="chosenLabel"></h3></div><button id="changeOutcome" class="outline">Change</button></div>'
+    +'<div id="outcomeDetails" class="stack" hidden></div><div id="outcomePreview" class="score-preview" role="status" hidden></div>'
+    +'<label>Notes (optional)<textarea id="outcomeNotes" rows="2" maxlength="2000"></textarea></label></section>'
     +'<p id="formError" class="error" role="alert"></p><div class="grid entry-actions"><button id="cancelEnd" class="outline">Cancel</button><button id="confirmEnd" class="primary" disabled>Confirm End</button></div>';
-  let selected=null;
-  const buttons=[...root.querySelectorAll('[data-outcome]')];
-  for(const b of buttons)b.onclick=()=>{selected=b.dataset.outcome;buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('confirmEnd').disabled=storageBlocked;};
+  let selected=null,details=newOutcomeDetails(db.settings,p);
+  const choice=(label,key,value,active,disabled=false)=>'<button class="preset" data-detail="'+key+'" data-value="'+esc(value)+'" aria-pressed="'+String(active)+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>';
+  const group=(title,items)=>'<div class="detail-group"><h4>'+title+'</h4><div class="presets" style="--cols:'+items.length+'">'+items.join('')+'</div></div>';
+  function refreshPreview(){
+    let result;
+    try{result=calculateOutcome(g,p,selected,details);}catch{}
+    $('confirmEnd').disabled=storageBlocked||!result;
+    $('outcomePreview').hidden=!result;
+    if(!result)return;
+    const score=result.actualPoints?esc(gameTeam(g,result.scoringTeamId).abbreviation)+' +'+result.actualPoints+' points · Q'+result.scoringQuarter:'No scoring points';
+    const efficiency=result.potentialPoints?result.offensivePoints+'/'+result.potentialPoints+' offensive points':'Excluded from offensive efficiency';
+    $('outcomePreview').innerHTML='<strong>'+score+'</strong><small>'+esc(gameTeam(g,p.teamId).abbreviation)+' · '+efficiency+'</small>';
+  }
+  function refreshDetails(){
+    $('outcomePicker').hidden=!!selected;$('outcomeChosen').hidden=!selected;$('outcomeDetails').hidden=!selected;
+    if(!selected){$('outcomeDetails').replaceChildren();refreshPreview();return;}
+    $('chosenLabel').textContent=selected;
+    let html='';
+    if(selected==='Touchdown')html+=group('Touchdown type',TD_TYPES.map(t=>choice(t,'tdType',t,details.tdType===t)));
+    if(isTurnover(selected))html+=group('Returned for a defensive touchdown?',[choice('No','defensiveTouchdown','false',details.defensiveTouchdown===false),choice('Yes','defensiveTouchdown','true',details.defensiveTouchdown===true)]);
+    if(hasTouchdown(selected,details)){
+      const scoringTeam=gameTeam(g,selected==='Touchdown'?p.teamId:otherTeam(g,p.teamId));
+      html+='<div class="pat-heading">PAT · '+esc(scoringTeam.abbreviation)+'</div>'
+        +group('Attempt',[1,2].map(n=>choice(n===1?'1 Point':'2 Points','patAttempt',n,details.patAttempt===n&&details.patResult!=='Not Attempted',details.patResult==='Not Attempted')))
+        +group('Result',PAT_RESULTS.map(r=>choice(r,'patResult',r,details.patResult===r)));
+    }
+    if(isScoringOutcome(selected,details))html+=group('Scoring quarter',[1,2,3,4].map(q=>choice('Q'+q,'scoringQuarter',q,details.scoringQuarter===q,q<p.quarter)));
+    $('outcomeDetails').innerHTML=html;
+    for(const b of $('outcomeDetails').querySelectorAll('[data-detail]'))b.onclick=()=>{
+      const key=b.dataset.detail,value=b.dataset.value;
+      details[key]=key==='defensiveTouchdown'?value==='true':key==='patAttempt'||key==='scoringQuarter'?Number(value):value;
+      refreshDetails();
+    };
+    refreshPreview();
+  }
+  for(const b of root.querySelectorAll('[data-outcome]'))b.onclick=()=>{
+    selected=b.dataset.outcome;details=newOutcomeDetails(db.settings,p);
+    refreshDetails();
+    window.scrollTo(0,0);
+  };
+  $('changeOutcome').onclick=()=>{selected=null;refreshDetails();};
   $('cancelEnd').onclick=()=>go('current');
-  $('confirmEnd').onclick=()=>{try{commit(d=>endPossession(d,g.id,p.id,selected,$('outcomeNotes').value));go('current');}catch(e){showError(e);}};
+  $('confirmEnd').onclick=()=>{try{commit(d=>endPossession(d,g.id,p.id,selected,$('outcomeNotes').value,details));go('current');}catch(e){showError(e);}};
+  refreshDetails();
 }
 function renderHistory(){
   const g=activeGame();if(!g){go('current');return;}
   root.innerHTML='<div class="row spread"><h2>Possession History</h2><button id="backCurrent" class="outline">Back</button></div><div class="muted">'+esc(gameTitle(g))+'</div>'
-    +(g.history.length?g.history.map((p,i)=>'<section class="panel history-item"><div class="row spread"><h3>'+esc((i+1)+'. '+gameTeam(g,p.teamId).abbreviation)+'</h3><strong>'+esc(p.outcome)+'</strong></div><div class="muted">Q'+p.quarter+' · '+clockLabel(p.clockSeconds)+' · '+esc(fieldLabel(g,p))+'</div><div class="muted">'+(p.potentialPoints===0?'Excluded from efficiency':p.offensivePoints+'/'+p.potentialPoints+' offensive points')+'</div>'+(p.notes?'<p>'+esc(p.notes)+'</p>':'')+'</section>').join(''):'<p class="muted">No completed possessions yet.</p>');
+    +(g.history.length?g.history.map((p,i)=>'<section class="panel history-item"><div class="row spread"><h3>'+esc((i+1)+'. '+gameTeam(g,p.teamId).abbreviation)+'</h3><strong>'+esc(outcomeHistoryLabel(p))+'</strong></div><div class="muted">Q'+p.quarter+' · '+clockLabel(p.clockSeconds)+' · '+esc(fieldLabel(g,p))+'</div>'+(p.actualPoints?'<div class="score-line">'+esc(scoringHistoryLabel(g,p))+'</div>':'')+'<div class="muted">'+(p.potentialPoints===0?'Excluded from efficiency':p.offensivePoints+'/'+p.potentialPoints+' offensive points')+'</div>'+(p.notes?'<p>'+esc(p.notes)+'</p>':'')+'</section>').join(''):'<p class="muted">No completed possessions yet.</p>');
   $('backCurrent').onclick=()=>go('current');
 }
 function renderGames(){
@@ -385,7 +485,7 @@ function renderTeams(editId=null){
 }
 function renderSettings(){
   const s=db.settings;
-  root.innerHTML='<h2>Settings</h2><form id="settingsForm" class="panel stack"><h3>New game defaults</h3><label>Rule set<select id="defaultRules">'+options(RULE_SETS,s.ruleSet)+'</select></label><label>Game type<select id="defaultType">'+options(GAME_TYPES,s.gameType)+'</select></label><label>Quarter length (min)<input id="defaultQuarter" type="number" required min="1" max="60" step="1" value="'+esc(s.quarterLength)+'"></label><div id="formError" class="error" role="alert"></div><button class="primary"'+(storageBlocked?' disabled':'')+'>Save Defaults</button><p class="muted">Scoring preferences will be enabled in Stage 3.</p></form>';
+  root.innerHTML='<h2>Settings</h2><form id="settingsForm" class="panel stack"><h3>New game defaults</h3><label>Rule set<select id="defaultRules">'+options(RULE_SETS,s.ruleSet)+'</select></label><label>Game type<select id="defaultType">'+options(GAME_TYPES,s.gameType)+'</select></label><label>Quarter length (min)<input id="defaultQuarter" type="number" required min="1" max="60" step="1" value="'+esc(s.quarterLength)+'"></label><div id="formError" class="error" role="alert"></div><button class="primary"'+(storageBlocked?' disabled':'')+'>Save Defaults</button><p class="muted">Additional defaults will be configurable in Stage 6.</p></form>';
   $('settingsForm').onsubmit=e=>{e.preventDefault();try{commit(d=>Object.assign(d.settings,{ruleSet:$('defaultRules').value,gameType:$('defaultType').value,quarterLength:Number($('defaultQuarter').value)}));$('formError').textContent='Defaults saved.';}catch(e){showError(e);}};
 }
 render();
@@ -447,4 +547,5 @@ if('serviceWorker' in navigator){
 </script>
 </body>
 </html>
+
 
