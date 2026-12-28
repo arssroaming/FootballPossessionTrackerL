@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const SCOPE = self.registration.scope;
 const PREFIX = 'football-possession-poc:' + SCOPE + ':';
 const CACHE = PREFIX + VERSION;
@@ -38,6 +38,7 @@ self.addEventListener('fetch', event => {
     event.respondWith((async()=> (await (await caches.open(CACHE)).match(target.href)) || fetch(event.request))());
   }
 });
+
 
 
 
