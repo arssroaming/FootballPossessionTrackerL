@@ -1,0 +1,71 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
+const base=path.resolve(__dirname,'..');
+const server=http.createServer((req,res)=>{
+ const url=new URL(req.url,'http://localhost');
+ const file=path.join(base,url.pathname==='/'?'index.html':url.pathname);
+ try{res.setHeader('Content-Type',file.endsWith('.html')?'text/html':file.endsWith('.js')?'text/javascript':file.endsWith('.png')?'image/png':'application/manifest+json');res.end(fs.readFileSync(file));}catch{res.writeHead(404);res.end();}
+});
+(async()=>{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const url='http://127.0.0.1:'+server.address().port;
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+ try{
+  const context=await browser.newContext({viewport:{width:360,height:780},isMobile:true,hasTouch:true});
+  const page=await context.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector('#offline').textContent==='Ready');
+  await page.getByRole('button',{name:'New Game',exact:true}).click();
+  await page.locator('#gameName').fill('Stage 3 Test');
+  await page.locator('#awayName').fill('Nebraska');await page.locator('#awayAbbr').fill('NEB');
+  await page.locator('#homeName').fill('Northwestern');await page.locator('#homeAbbr').fill('NW');await page.locator('#homeId').fill('W');
+  await page.getByRole('button',{name:'Create Game'}).click();
+  const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('football-possession-tracker:database:/')));
+  const button=(name)=>page.getByRole('button',{name,exact:true});
+  const detail=(key,value)=>page.locator('[data-detail="'+key+'"][data-value="'+value+'"]');
+  const start=async(team='NEB')=>{
+    await page.getByRole('button',{name:/^Start (Next )?Possession$/}).click();
+    await page.locator('[data-action="team"]').filter({hasText:team}).click();
+    await button('Confirm Start').click();
+  };
+  const choose=async outcome=>{await button('End Possession').click();await button(outcome).click();};
+  const finish=async()=>button('Confirm End').click();
+  await start();
+  await choose('Touchdown');
+  assert(await button('Confirm End').isDisabled());
+  await detail('tdType','Run').click();
+  assert.equal(await detail('patAttempt',1).getAttribute('aria-pressed'),'true');
+  assert.equal(await detail('patResult','Good').getAttribute('aria-pressed'),'true');
+  await finish();
+  let db=await read();assert.equal(db.games[0].history[0].actualPoints,7);
+  assert.match(await page.locator('#screen').textContent(),/7\/7 · 100.0%/);
+  await start();await choose('Interception');assert(await button('Confirm End').isDisabled());
+  await detail('defensiveTouchdown','true').click();
+  assert.match(await page.locator('.pat-heading').textContent(),/NW/);
+  await finish();
+  await start();await choose('Safety');await finish();
+  assert.match(await page.locator('#screen').textContent(),/7\/21 · 33.3%/);
+  await start('NW');await choose('Touchdown');await detail('tdType','Pass').click();await detail('patAttempt',2).click();await finish();
+  assert.match(await page.locator('#screen').textContent(),/8\/7 · 114.3%/);
+  await start('NW');await choose('Touchdown');await detail('tdType','Run').click();
+  await detail('patResult','Not Attempted').click();assert(await detail('patAttempt',1).isDisabled());assert(await detail('patAttempt',2).isDisabled());
+  await detail('scoringQuarter',2).click();
+  await page.locator('#outcomeNotes').fill('Final play');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await finish();
+  db=await read();assert.equal(db.games[0].history[4].actualPoints,6);assert.equal(db.games[0].history[4].patAttempt,null);assert.equal(db.games[0].history[4].scoringQuarter,2);
+  await page.getByRole('button',{name:'Possession History (5)'}).click();
+  assert.match(await page.locator('#screen').textContent(),/Defensive TD/);assert.match(await page.locator('#screen').textContent(),/PAT not attempted/);
+  assert.match(await page.locator('#screen').textContent(),/Final play/);
+  await button('Back').click();
+  await context.setOffline(true);await page.reload();
+  await page.getByRole('heading',{name:'Between possessions'}).waitFor();
+  db=await read();assert.equal(db.games[0].history.length,5);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: touchdown/PAT selection, defensive TD, safety, efficiencies, no-attempt controls, scoring quarter, history and offline persistence.');
+ }finally{await browser.close();server.close();}
+})().catch(e=>{console.error(e);server.close();process.exitCode=1;});
