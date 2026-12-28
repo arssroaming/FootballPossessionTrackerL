@@ -61,7 +61,7 @@ editPossession(db,game.id,{...current,clockSeconds:644,yardLine:23});
 assert.equal(game.currentPossession.id,id);assert.equal(game.currentPossession.createdAt,current.createdAt);
 assert.equal(game.currentPossession.clockSeconds,644);assert.equal(game.currentPossession.yardLine,23);
 assert.equal(game.history.length,0);
-assert.throws(()=>endPossession(db,game.id,id,'Touchdown',''),/supported outcome/);
+assert.throws(()=>endPossession(db,game.id,id,'Touchdown',''),/Run or Pass/);
 const record=endPossession(db,game.id,id,'Punt',' Test note ');
 assert.equal(record.notes,'Test note');assert.equal(record.teamId,hid);assert.equal(record.id,id);
 assert.equal(game.currentPossession,null);assert.equal(game.phase,'between');assert.equal(game.history.length,1);
@@ -86,3 +86,4 @@ assert.equal(parseDatabase(JSON.stringify(db)).games[0].history.length,2);
 `,{assert,crypto:require('node:crypto').webcrypto});
 for(const [,script] of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g))new vm.Script(script);
 console.log('PASS: regulation clocks (all supported adjustments over multiple quarter lengths), yard controls, kickoff defaults, stable IDs, edits, same-team transitions, exclusions, persistence and switching.');
+
