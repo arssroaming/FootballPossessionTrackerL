@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#10152a">
-<meta name="app-version" content="1.3.0">
+<meta name="app-version" content="1.4.0">
 <title>Football Possession Tracker</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon-192.png">
@@ -20,10 +20,12 @@ nav{background:var(--panel);border-bottom:1px solid var(--line);display:grid;gap
 @media(max-width:360px){main{padding-left:9px;padding-right:9px}.presets{gap:3px}.preset{font-size:.95rem}.entry-panel{padding:8px}.entry-value{font-size:1.2rem}}
 
 .outcome-grid{gap:6px}.outcome-grid .preset{min-height:50px;padding:8px 5px}.end-start h3{margin-bottom:6px}.detail-group{display:grid;gap:5px}.detail-group h4{font-size:.83rem;color:var(--muted);margin:0}.detail-group .preset{min-height:50px;padding:7px 3px}.pat-heading{font-size:.95rem;font-weight:750;margin-top:5px}.score-preview{background:#142846;border:1px solid #5676ae;border-radius:10px;padding:10px;display:grid;gap:4px}.score-preview strong{font-variant-numeric:tabular-nums}.score-line{color:#b6c8ff;font-size:.88rem;font-weight:650;margin-top:5px}#outcomeChosen h3{margin:4px 0 0}
+
+.quarter-summary{margin-top:10px}.quarter-summary summary{cursor:pointer;font-weight:700;font-size:.95rem}.score-table-scroll{overflow-x:auto;margin-top:10px}.score-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.85rem}.score-table td,.score-table th{padding:8px 6px;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}.score-table th:first-child{text-align:left}.score-table td:last-child,.score-table th:last-child{background:#233251}.history-actions{margin-top:10px}.history-actions button,.history-actions{min-height:44px}.compact-clock{gap:6px}.period-dialog{background:var(--panel);color:#f5f7ff;border:1px solid #6581ca;border-radius:16px;padding:18px;width:min(92vw,440px)}.period-dialog::backdrop{background:#070b18bb}.period-dialog p{font-size:.95rem}.period-dialog .grid{margin-top:10px}.pos-summary strong{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.3.0</span></header>
+<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.4.0</span></header>
 <nav id="menu" hidden aria-label="Main navigation"><button data-view="current">Current Game</button><button data-view="games">My Games</button><button data-view="teams">Teams</button><button data-view="settings">Settings</button></nav>
 <main>
 <div id="storageError" class="panel error" role="alert" hidden></div>
@@ -111,16 +113,67 @@ const clamp = (x,min,max)=>Math.min(max,Math.max(min,x));
 const otherTeam = (g,id)=>id===g.away.teamId?g.home.teamId:g.away.teamId;
 const gameTeam = (g,id)=>[g.away,g.home].find(t=>t.teamId===id);
 const lastPossession = g=>[...g.history].reverse().find(h=>h.kind==='possession');
-function clockLabel(total){return Math.floor(total/60)+':'+String(total%60).padStart(2,'0');}
+function clockLabel(total){return total===null?'Untimed':Math.floor(total/60)+':'+String(total%60).padStart(2,'0');}
 function fieldLabel(g,p){return p.yardLine===50?'50':(gameTeam(g,p.fieldSideId)?.identifier||'?')+p.yardLine;}
-function newPossessionDraft(g,settings){
+const MAX_PERIOD=103; // Q1–Q4 plus up to 99 overtime periods.
+const isOvertime=q=>q>4;
+const isShootout=(g,q)=>g.ruleSet==='College'&&q>=7;
+const validPeriod=(g,q)=>Number.isInteger(q)&&q>=1&&q<=MAX_PERIOD&&(q<=4||g.ruleSet==='College');
+const periodLabel=q=>q>4?'OT'+(q-4):'Q'+q;
+const lastRecord=g=>g.history.at(-1);
+const periodOptions=(lower,upper)=>Array.from({length:Math.max(0,upper-lower+1)},(_,i)=>i+lower);
+function overtimeDefaults(g,p,q){
+  p.quarter=q;p.clockSeconds=null;p.followingKickoff=false;p.kickoffTouchback=false;
+  p.fieldSideId=otherTeam(g,p.teamId);p.yardLine=isShootout(g,q)?3:25;
+}
+function changePossessionPeriod(g,p,q,settings){
+  if(!validPeriod(g,q))throw Error('Select a supported period.');
+  const old=p.quarter;
+  if(old===q)return;
+  if(isOvertime(q)){
+    if(!isOvertime(old)||isShootout(g,old)!==isShootout(g,q)){overtimeDefaults(g,p,q);}
+    else p.quarter=q;
+  }else if(isOvertime(old)){
+    p.quarter=q;p.clockSeconds=g.quarterLength*60;p.followingKickoff=false;p.kickoffTouchback=false;applyTouchback(p,settings);
+  }else p.quarter=q;
+}
+function quarterDecision(g,nextQuarter){
   const last=lastPossession(g);
+  // Absence of the flag is legacy Stage 3 data: its manually recorded quarter is retained.
+  if(!last?.actualPoints||last.scoringQuarterConfirmed!==false||isOvertime(last.quarter)||nextQuarter<=last.quarter)return null;
+  const newest=Math.min(4,nextQuarter);
+  if(newest<=last.quarter)return null;
+  return {recordId:last.id,choices:periodOptions(last.quarter,newest),defaultQuarter:newest};
+}
+function validateScoringQuarter(g,p,q){
+  if(!validPeriod(g,q)||q<p.quarter||(isOvertime(p.quarter)?q!==p.quarter:isOvertime(q)))throw Error('Select a valid scoring quarter at or after the possession started.');
+}
+function resolvePriorScore(g,nextQuarter,decision,timestamp){
+  const pending=quarterDecision(g,nextQuarter),last=lastPossession(g);
+  if(pending){
+    if(!decision||decision.recordId!==pending.recordId||!pending.choices.includes(decision.quarter))throw Error('Confirm the previous scoring quarter.');
+    last.scoringQuarter=decision.quarter;
+  }
+  if(last?.actualPoints&&last.scoringQuarterConfirmed===false){
+    last.scoringQuarterConfirmed=true;last.updatedAt=timestamp;
+  }
+}
+function correctScoringQuarter(d,id,recordId,q){
+  const g=activeGameEdit(d,id),r=g.history.find(h=>h.id===recordId&&h.kind==='possession');
+  if(!r?.actualPoints)throw Error('Scoring possession not found.');
+  validateScoringQuarter(g,r,q);
+  r.scoringQuarter=q;r.scoringQuarterConfirmed=true;r.updatedAt=now();g.updatedAt=r.updatedAt;
+}
+function newPossessionDraft(g,settings){
+  const last=lastPossession(g),latest=lastRecord(g);
   const teamId=last?otherTeam(g,last.teamId):g.away.teamId;
-  const halftime=last?.outcome==='End of Half'&&last.quarter<=2;
-  const followingKickoff=!last||halftime||last?.outcome==='Touchdown'||last?.outcome==='Field Goal Made'||last?.defensiveTouchdown===true;
-  const quarter=halftime?3:(last?.scoringQuarter??last?.quarter??1);
-  const clockSeconds=last&&quarter===last.quarter?last.clockSeconds:g.quarterLength*60;
-  return {teamId,fieldSideId:teamId,yardLine:clamp(settings.kickoffTouchback??25,1,50),quarter,clockSeconds,followingKickoff,kickoffTouchback:followingKickoff};
+  const halftime=last?.outcome==='End of Half'&&last.quarter<=2&&latest===last;
+  const quarter=halftime?3:(latest?.scoringQuarter??latest?.quarter??last?.scoringQuarter??last?.quarter??1);
+  const followingKickoff=latest?.kind==='event'?isReturnTD(latest.outcome):(!last||halftime||last?.outcome==='Touchdown'||last?.outcome==='Field Goal Made'||last?.defensiveTouchdown===true);
+  const clockSeconds=last&&quarter===last.quarter&&last.clockSeconds!==null?last.clockSeconds:g.quarterLength*60;
+  const draft={teamId,fieldSideId:teamId,yardLine:clamp(settings.kickoffTouchback??25,1,50),quarter,clockSeconds,followingKickoff,kickoffTouchback:followingKickoff};
+  if(isOvertime(quarter))overtimeDefaults(g,draft,quarter);
+  return draft;
 }
 function applyTouchback(p,settings){
   p.fieldSideId=p.teamId;p.yardLine=clamp(settings.kickoffTouchback??25,1,50);
@@ -152,8 +205,9 @@ function clockValue(total,maxMinutes,operation,value){
 function validatePossession(g,p){
   if(!gameTeam(g,p.teamId)||!gameTeam(g,p.fieldSideId))throw Error('Select a valid possessing team and field side.');
   if(!Number.isInteger(p.yardLine)||p.yardLine<1||p.yardLine>50)throw Error('Yard line must be between 1 and 50.');
-  if(!Number.isInteger(p.quarter)||p.quarter<1||p.quarter>4)throw Error('Select a regulation quarter.');
-  if(!Number.isInteger(p.clockSeconds)||p.clockSeconds<0||p.clockSeconds>g.quarterLength*60)throw Error('Clock is outside the configured quarter length.');
+  if(!validPeriod(g,p.quarter))throw Error('Select a supported period. College overtime is the only supported overtime format.');
+  if(isOvertime(p.quarter)){if(p.clockSeconds!==null||p.followingKickoff||p.kickoffTouchback)throw Error('College overtime is untimed and does not start with a kickoff.');}
+  else if(!Number.isInteger(p.clockSeconds)||p.clockSeconds<0||p.clockSeconds>g.quarterLength*60)throw Error('Clock is outside the configured quarter length.');
   if(typeof p.followingKickoff!=='boolean'||typeof p.kickoffTouchback!=='boolean'||(p.kickoffTouchback&&!p.followingKickoff))throw Error('Invalid kickoff information.');
 }
 function activeGameEdit(d,id){
@@ -164,11 +218,12 @@ function activeGameEdit(d,id){
 function possessionFields(p){
   return {teamId:p.teamId,fieldSideId:p.fieldSideId,yardLine:p.yardLine,quarter:p.quarter,clockSeconds:p.clockSeconds,followingKickoff:p.followingKickoff,kickoffTouchback:p.kickoffTouchback};
 }
-function startPossession(d,id,p){
+function startPossession(d,id,p,decision=null){
   const g=activeGameEdit(d,id);
   if(g.phase!=='between'||g.currentPossession!==null)throw Error('A possession is already in progress.');
   validatePossession(g,p);
   const timestamp=now();
+  resolvePriorScore(g,p.quarter,decision,timestamp);
   g.currentPossession={id:uid(),kind:'possession',...possessionFields(p),createdAt:timestamp,updatedAt:timestamp};
   g.phase='possessing';g.updatedAt=timestamp;
   return g.currentPossession;
@@ -182,18 +237,26 @@ function editPossession(d,id,p){
   g.updatedAt=timestamp;
 }
 const OUTCOMES = ['Touchdown','Field Goal Made','Field Goal Missed','Punt','Interception','Fumble Lost','Turnover on Downs','Safety','Kneel','End of Half','End of Game'];
+const SHOOTOUT_OUTCOMES=['Two-Point Conversion Made','Two-Point Conversion Missed'];
+const outcomesFor=(g,p)=>isShootout(g,p.quarter)?SHOOTOUT_OUTCOMES:OUTCOMES;
 const PAT_RESULTS = ['Good','Bad','Not Attempted'];
 const TD_TYPES = ['Run','Pass'];
 const isTurnover = outcome=>outcome==='Interception'||outcome==='Fumble Lost';
 const hasTouchdown = (outcome,details)=>outcome==='Touchdown'||(isTurnover(outcome)&&details.defensiveTouchdown===true);
-const isScoringOutcome = (outcome,details)=>hasTouchdown(outcome,details)||outcome==='Field Goal Made'||outcome==='Safety';
+const isScoringOutcome = (outcome,details)=>hasTouchdown(outcome,details)||outcome==='Field Goal Made'||outcome==='Safety'||outcome===SHOOTOUT_OUTCOMES[0];
 function newOutcomeDetails(settings,p){
-  return {tdType:null,defensiveTouchdown:null,patAttempt:settings.patAttempt===2?2:1,patResult:PAT_RESULTS.includes(settings.patResult)?settings.patResult:'Good',scoringQuarter:p.quarter};
+  return {tdType:null,defensiveTouchdown:null,patAttempt:p.quarter===6||settings.patAttempt===2?2:1,patResult:PAT_RESULTS.includes(settings.patResult)?settings.patResult:'Good',scoringQuarter:p.quarter,scoringQuarterConfirmed:false};
+}
+function calculatePAT(details){
+  if(!PAT_RESULTS.includes(details.patResult))throw Error('Select the PAT result.');
+  if(details.patResult!=='Not Attempted'&&details.patAttempt!==1&&details.patAttempt!==2)throw Error('Select a 1-point or 2-point attempt.');
+  const patAttempt=details.patResult==='Not Attempted'?null:details.patAttempt;
+  return {patAttempt,patResult:details.patResult,points:details.patResult==='Good'?patAttempt:0};
 }
 function calculateOutcome(g,p,outcome,details={}){
-  if(!OUTCOMES.includes(outcome))throw Error('Select a supported outcome.');
+  if(!outcomesFor(g,p).includes(outcome))throw Error('Select a supported outcome.');
   if(!gameTeam(g,p.teamId))throw Error('Invalid possessing team.');
-  const result={outcome,tdType:null,defensiveTouchdown:null,patAttempt:null,patResult:null,scoringQuarter:null,scoringTeamId:null,actualPoints:0,offensivePoints:0,potentialPoints:outcome==='Kneel'?0:7};
+  const result={outcome,tdType:null,defensiveTouchdown:null,patAttempt:null,patResult:null,scoringQuarter:null,scoringQuarterConfirmed:null,scoringTeamId:null,actualPoints:0,offensivePoints:0,potentialPoints:isShootout(g,p.quarter)?2:outcome==='Kneel'?0:7};
   if(outcome==='Touchdown'){
     if(!TD_TYPES.includes(details.tdType))throw Error('Select Run or Pass.');
     result.tdType=details.tdType;
@@ -203,11 +266,9 @@ function calculateOutcome(g,p,outcome,details={}){
     result.defensiveTouchdown=details.defensiveTouchdown;
   }
   if(hasTouchdown(outcome,details)){
-    if(!PAT_RESULTS.includes(details.patResult))throw Error('Select the PAT result.');
-    if(details.patResult!=='Not Attempted'&&details.patAttempt!==1&&details.patAttempt!==2)throw Error('Select a 1-point or 2-point attempt.');
-    result.patResult=details.patResult;
-    result.patAttempt=details.patResult==='Not Attempted'?null:details.patAttempt;
-    result.actualPoints=6+(result.patResult==='Good'?result.patAttempt:0);
+    const pat=calculatePAT(details);
+    result.patResult=pat.patResult;result.patAttempt=pat.patAttempt;
+    result.actualPoints=6+pat.points;
     result.scoringTeamId=outcome==='Touchdown'?p.teamId:otherTeam(g,p.teamId);
     result.offensivePoints=outcome==='Touchdown'?result.actualPoints:0;
   }else if(outcome==='Field Goal Made'){
@@ -215,10 +276,11 @@ function calculateOutcome(g,p,outcome,details={}){
   }else if(outcome==='Safety'){
     result.actualPoints=2;result.scoringTeamId=otherTeam(g,p.teamId);
   }
+  if(outcome===SHOOTOUT_OUTCOMES[0]){result.actualPoints=2;result.offensivePoints=2;result.scoringTeamId=p.teamId;}
   if(result.actualPoints>0){
     const q=details.scoringQuarter??p.quarter;
-    if(!Number.isInteger(q)||q<p.quarter||q>4)throw Error('Select a valid scoring quarter at or after the possession started.');
-    result.scoringQuarter=q;
+    validateScoringQuarter(g,p,q);
+    result.scoringQuarter=q;result.scoringQuarterConfirmed=isOvertime(p.quarter)||details.scoringQuarterConfirmed===true||q!==p.quarter;
   }
   return result;
 }
@@ -231,6 +293,50 @@ function endPossession(d,id,possessionId,outcome,notes,details={}){
   g.history.push(record);
   g.currentPossession=null;g.phase='between';g.updatedAt=timestamp;
   return record;
+}
+const BETWEEN_EVENTS = ['Kickoff Return TD','Punt Return TD','Kickoff Return Fumble Lost','Punt Return Fumble Lost','Muffed Kickoff','Muffed Punt','Successful Onside Kick','Double Turnover','Other'];
+const isReturnTD=outcome=>outcome==='Kickoff Return TD'||outcome==='Punt Return TD';
+function eventFields(g,draft){
+  if(!BETWEEN_EVENTS.includes(draft.outcome))throw Error('Select an event.');
+  if(!gameTeam(g,draft.teamId))throw Error('Select a team.');
+  if(!validPeriod(g,draft.quarter))throw Error('Select a valid period.');
+  const score=isReturnTD(draft.outcome)?calculatePAT(draft):null;
+  return {kind:'event',outcome:draft.outcome,teamId:draft.teamId,quarter:draft.quarter,
+    clockSeconds:null,fieldSideId:null,yardLine:null,notes:clean(draft.notes),
+    actualPoints:score?6+score.points:0,scoringTeamId:score?draft.teamId:null,scoringQuarter:score?draft.quarter:null,
+    scoringQuarterConfirmed:true,patAttempt:score?.patAttempt??null,patResult:score?.patResult??null,
+    offensivePoints:0,potentialPoints:0};
+}
+function newEventDraft(g,settings){
+  const last=lastRecord(g),p=newPossessionDraft(g,settings);
+  return {teamId:p.teamId,quarter:Math.max(p.quarter,last?.scoringQuarter??last?.quarter??1),outcome:null,notes:'',patAttempt:settings.patAttempt===2?2:1,patResult:PAT_RESULTS.includes(settings.patResult)?settings.patResult:'Good'};
+}
+function saveBetweenEvent(d,id,draft,eventId=null){
+  const g=activeGameEdit(d,id),fields=eventFields(g,draft),timestamp=now();
+  if(eventId){
+    const r=g.history.find(h=>h.id===eventId&&h.kind==='event');
+    if(!r)throw Error('Event not found.');
+    Object.assign(r,fields,{updatedAt:timestamp});g.updatedAt=timestamp;return r;
+  }
+  if(g.phase!=='between'||g.currentPossession!==null)throw Error('End the current possession before recording a between-possession event.');
+  const r={id:uid(),...fields,createdAt:timestamp,endedAt:timestamp,updatedAt:timestamp};
+  g.history.push(r);g.updatedAt=timestamp;return r;
+}
+function deleteBetweenEvent(d,id,eventId){
+  const g=activeGameEdit(d,id),index=g.history.findIndex(h=>h.id===eventId&&h.kind==='event');
+  if(index<0)throw Error('Event not found.');
+  g.history.splice(index,1);g.updatedAt=now();
+}
+function quarterTotals(g){
+  const periods=new Set([1,2,3,4]);
+  for(const r of [...g.history,...(g.currentPossession?[g.currentPossession]:[])]){
+    if(validPeriod(g,r.quarter))periods.add(r.quarter);
+    if(validPeriod(g,r.scoringQuarter))periods.add(r.scoringQuarter);
+  }
+  const max=Math.max(...periods);
+  const rows=periodOptions(1,max).map(q=>({quarter:q,[g.away.teamId]:0,[g.home.teamId]:0}));
+  for(const r of g.history)if(r.actualPoints&&validPeriod(g,r.scoringQuarter)&&gameTeam(g,r.scoringTeamId))rows[r.scoringQuarter-1][r.scoringTeamId]+=r.actualPoints;
+  return rows;
 }
 function gameTotals(g){
   const totals=Object.fromEntries([g.away,g.home].map(t=>[t.teamId,{score:0,earned:0,possible:0,qualifying:0}]));
@@ -282,6 +388,7 @@ function render(){
   if(view==='start-possession'||view==='edit-possession')return renderPossessionEditor(view==='edit-possession');
   if(view==='end-possession')return renderEndPossession();
   if(view==='history')return renderHistory();
+  if(view==='event')return renderBetweenEvent();
   if(view==='setup')return renderSetup();
   if(view==='games')return renderGames();
   if(view==='teams')return renderTeams();
@@ -293,19 +400,88 @@ function scoreboard(game){
   const totals=gameTotals(game),poss=game.currentPossession;
   return '<section class="panel scoreboard"><h2>'+esc(gameTitle(game))+'</h2><div class="muted">'+esc(game.gameType+' · '+game.ruleSet+' · '+game.date)+'</div><div class="grid scoregrid">'+[game.away,game.home].map((t,i)=>'<div class="score'+(poss?.teamId===t.teamId?' possession-owner':'')+'"><small>'+(i?'Home':'Away')+'</small><div class="team">'+(poss?.teamId===t.teamId?'<span role="img" aria-label="Possession">🏈</span> ':'')+esc(t.abbreviation)+'</div><strong>'+totals[t.teamId].score+'</strong><small class="teamname">'+esc(t.name)+'</small><div class="eff">'+esc(efficiencyLabel(totals[t.teamId],db.settings.precision))+'</div></div>').join('')+'</div><small class="eff-label">Offensive efficiency · earned / possible</small></section>';
 }
+function quarterSummary(g){
+  const rows=quarterTotals(g),totals=gameTotals(g),teams=[g.away,g.home];
+  return '<details class="panel quarter-summary"><summary>Quarter-by-quarter scoring</summary><div class="score-table-scroll"><table class="score-table"><thead><tr><th>Team</th>'+rows.map(r=>'<th>'+periodLabel(r.quarter)+'</th>').join('')+'<th>Total</th></tr></thead><tbody>'+teams.map(t=>'<tr><th>'+esc(t.abbreviation)+'</th>'+rows.map(r=>'<td>'+r[t.teamId]+'</td>').join('')+'<td><strong>'+totals[t.teamId].score+'</strong></td></tr>').join('')+'</tbody></table></div></details>';
+}
+function askScoringQuarter(g,decision,onConfirm){
+  const previous=g.history.find(h=>h.id===decision.recordId);
+  const dialog=document.createElement('dialog');
+  dialog.className='period-dialog';
+  dialog.innerHTML='<h2>Confirm scoring quarter</h2><p>'+esc(outcomeHistoryLabel(previous))+' · '+esc(gameTeam(g,previous.scoringTeamId).abbreviation)+' +'+previous.actualPoints+'</p><p>Previous possession began in '+periodLabel(previous.quarter)+'. Which quarter did the score occur in?</p>'
+    +'<div class="presets" style="--cols:'+decision.choices.length+'">'+decision.choices.map(q=>'<button class="preset" data-quarter="'+q+'" aria-pressed="'+String(q===decision.defaultQuarter)+'">'+periodLabel(q)+'</button>').join('')+'</div><p id="quarterError" class="error"></p><div class="grid"><button id="quarterCancel" class="outline">Cancel</button><button id="quarterConfirm" class="primary">Confirm Start</button></div>';
+  let quarter=decision.defaultQuarter;
+  const buttons=[...dialog.querySelectorAll('[data-quarter]')];
+  buttons.forEach(b=>b.onclick=()=>{quarter=Number(b.dataset.quarter);buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+  dialog.querySelector('#quarterCancel').onclick=()=>dialog.close();
+  dialog.querySelector('#quarterConfirm').onclick=()=>{try{onConfirm({recordId:decision.recordId,quarter});dialog.close();go('current');}catch(e){dialog.querySelector('#quarterError').textContent=e.message;}};
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  root.append(dialog);dialog.showModal();
+}
+function eventRole(outcome){
+  if(outcome==='Successful Onside Kick'||outcome==='Double Turnover')return 'Recovering team';
+  if(isReturnTD(outcome))return 'Scoring team';
+  if(outcome?.includes('Fumble Lost')||outcome?.startsWith('Muffed'))return 'Team that lost the ball';
+  return 'Involved team';
+}
+function renderBetweenEvent(eventId=null){
+  const g=activeGame(),existing=eventId?g?.history.find(r=>r.id===eventId&&r.kind==='event'):null;
+  if(!g||(eventId&&!existing)||(!eventId&&g.phase!=='between')){go('current');return;}
+  let draft=existing?{...existing,patAttempt:existing.patAttempt??db.settings.patAttempt??1,patResult:existing.patResult??db.settings.patResult??'Good'}:newEventDraft(g,db.settings);
+  root.innerHTML='<h2>'+(existing?'Edit Event':'Record Event')+'</h2><section class="panel stack"><div id="eventPicker"><h3>Between-possession event</h3><div class="grid outcome-grid">'+BETWEEN_EVENTS.map(o=>'<button class="preset" data-event-type="'+esc(o)+'" aria-pressed="false">'+esc(o)+'</button>').join('')+'</div></div>'
+    +'<div id="eventChosen" hidden class="row spread"><h3 id="eventLabel"></h3><button id="changeEvent" class="outline">Change</button></div>'
+    +'<div id="eventDetails" class="stack" hidden></div><div id="eventPreview" class="score-preview" role="status" hidden></div>'
+    +'<label>Notes (optional)<textarea id="eventNotes" rows="2" maxlength="2000">'+esc(draft.notes)+'</textarea></label></section>'
+    +'<p id="formError" class="error" role="alert"></p><div class="grid entry-actions"><button id="cancelEvent" class="outline">Cancel</button><button id="saveEvent" class="primary" disabled>'+(existing?'Save Changes':'Record Event')+'</button></div>';
+  const choice=(label,key,value,active,disabled=false)=>'<button class="preset" data-event-detail="'+key+'" data-value="'+esc(value)+'" aria-pressed="'+String(active)+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>';
+  const group=(title,items)=>'<div class="detail-group"><h4>'+title+'</h4><div class="presets" style="--cols:'+items.length+'">'+items.join('')+'</div></div>';
+  function refresh(){
+    $('eventPicker').hidden=!!draft.outcome;$('eventChosen').hidden=!draft.outcome;$('eventDetails').hidden=!draft.outcome;
+    $('eventPreview').hidden=true;$('saveEvent').disabled=true;
+    if(!draft.outcome){$('eventDetails').replaceChildren();return;}
+    $('eventLabel').textContent=draft.outcome;
+    const max=g.ruleSet==='College'?Math.min(MAX_PERIOD,Math.max(7,draft.quarter+1,...quarterTotals(g).map(r=>r.quarter))):4;
+    let html=group(eventRole(draft.outcome),[g.away,g.home].map(t=>choice(t.abbreviation,'teamId',t.teamId,draft.teamId===t.teamId)));
+    html+='<label>Period<select id="eventQuarter">'+periodOptions(1,max).map(q=>'<option value="'+q+'"'+(q===draft.quarter?' selected':'')+'>'+periodLabel(q)+'</option>').join('')+'</select></label>';
+    if(isReturnTD(draft.outcome))html+='<div class="pat-heading">PAT · '+esc(gameTeam(g,draft.teamId).abbreviation)+'</div>'+group('Attempt',[1,2].map(n=>choice(n===1?'1 Point':'2 Points','patAttempt',n,draft.patAttempt===n&&draft.patResult!=='Not Attempted',draft.patResult==='Not Attempted')))+group('Result',PAT_RESULTS.map(r=>choice(r,'patResult',r,draft.patResult===r)));
+    $('eventDetails').innerHTML=html;
+    $('eventQuarter').onchange=e=>{draft.quarter=Number(e.target.value);refresh();};
+    $('eventDetails').querySelectorAll('[data-event-detail]').forEach(b=>b.onclick=()=>{const key=b.dataset.eventDetail;draft[key]=key==='patAttempt'?Number(b.dataset.value):b.dataset.value;refresh();});
+    try{
+      const r=eventFields(g,draft);
+      $('eventPreview').hidden=false;$('eventPreview').innerHTML='<strong>'+(r.actualPoints?esc(gameTeam(g,r.scoringTeamId).abbreviation)+' +'+r.actualPoints+' points · '+periodLabel(r.scoringQuarter):'No scoring points')+'</strong><small>Excluded from both teams’ offensive efficiency</small>';
+      $('saveEvent').disabled=storageBlocked;
+    }catch(e){showError(e);}
+  }
+  root.querySelectorAll('[data-event-type]').forEach(b=>b.onclick=()=>{draft.outcome=b.dataset.eventType;refresh();});
+  $('changeEvent').onclick=()=>{draft.outcome=null;refresh();};
+  $('cancelEvent').onclick=()=>go(existing?'history':'current');
+  $('saveEvent').onclick=()=>{try{draft.notes=$('eventNotes').value;commit(d=>saveBetweenEvent(d,g.id,draft,eventId));go(existing?'history':'current');}catch(e){showError(e);}};
+  refresh();
+}
+function editRecordedQuarter(recordId){
+  const g=activeGame(),r=g?.history.find(h=>h.id===recordId&&h.kind==='possession'&&h.actualPoints);
+  if(!r){go('history');return;}
+  const choices=isOvertime(r.quarter)?[r.quarter]:periodOptions(r.quarter,4);
+  root.innerHTML='<h2>Correct Scoring Quarter</h2><section class="panel stack"><h3>'+esc(outcomeHistoryLabel(r))+'</h3><p>'+esc(scoringHistoryLabel(g,r))+'</p><p class="muted">Possession began in '+periodLabel(r.quarter)+'.</p><div class="presets" style="--cols:'+choices.length+'">'+choices.map(q=>'<button class="preset" data-correct-quarter="'+q+'" aria-pressed="'+String(q===r.scoringQuarter)+'">'+periodLabel(q)+'</button>').join('')+'</div></section><p id="formError" class="error"></p><div class="grid entry-actions"><button id="cancelQuarter" class="outline">Cancel</button><button id="saveQuarter" class="primary">Save Changes</button></div>';
+  let q=r.scoringQuarter;const buttons=[...root.querySelectorAll('[data-correct-quarter]')];
+  buttons.forEach(b=>b.onclick=()=>{q=Number(b.dataset.correctQuarter);buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+  $('cancelQuarter').onclick=()=>go('history');
+  $('saveQuarter').onclick=()=>{try{commit(d=>correctScoringQuarter(d,g.id,recordId,q));go('history');}catch(e){showError(e);}};
+}
 function possessionSummary(game,p){
-  return '<div class="pos-summary"><div><span>Field position</span><strong>'+esc(fieldLabel(game,p))+'</strong></div><div><span>Quarter</span><strong>Q'+p.quarter+'</strong></div><div><span>Time</span><strong>'+clockLabel(p.clockSeconds)+'</strong></div></div>';
+  return '<div class="pos-summary"><div><span>Field position</span><strong>'+esc(fieldLabel(game,p))+'</strong></div><div><span>Quarter</span><strong>'+periodLabel(p.quarter)+'</strong></div><div><span>Time</span><strong>'+clockLabel(p.clockSeconds)+'</strong></div></div>';
 }
 function renderCurrent(){
   const game=activeGame();
   if(!game){root.innerHTML='<section class="panel stack"><h2>Current Game</h2><p class="muted">No active game.</p><button id="newGame" class="primary">New Game</button><button id="browseGames" class="outline">My Games</button></section>'; $('newGame').onclick=()=>go('setup');$('browseGames').onclick=()=>go('games');return;}
-  const p=game.currentPossession,last=lastPossession(game);
+  const p=game.currentPossession,last=lastRecord(game);
   root.innerHTML=scoreboard(game)+(p
-    ?'<section class="panel stack"><h3>Current possession · '+esc(gameTeam(game,p.teamId).abbreviation)+'</h3><small>At start of possession</small>'+possessionSummary(game,p)+(p.followingKickoff?'<small>Kickoff'+(p.kickoffTouchback?' · Touchback':'')+'</small>':'')+'<div class="grid actions"><button id="editPossession" class="outline"'+(storageBlocked?' disabled':'')+'>Edit</button><button id="endPossession" class="primary"'+(storageBlocked?' disabled':'')+'>End Possession</button></div></section>'
-    :'<section class="panel stack"><h3>'+(last?'Between possessions':'Ready to start')+'</h3>'+(last?'<p class="muted">Last: '+esc(gameTeam(game,last.teamId).abbreviation)+' · '+esc(outcomeHistoryLabel(last))+'</p>':'')+'<button class="primary full big-action" id="startPossession"'+(storageBlocked?' disabled':'')+'>Start '+(last?'Next ':'')+'Possession</button></section>')
-    +'<button class="outline full" id="history">Possession History ('+game.history.length+')</button>';
+    ?'<section class="panel stack"><h3>Current possession · '+esc(gameTeam(game,p.teamId).abbreviation)+'</h3><small>'+(isShootout(game,p.quarter)?'Two-point shootout attempt':'At start of possession')+'</small>'+possessionSummary(game,p)+(p.followingKickoff?'<small>Kickoff'+(p.kickoffTouchback?' · Touchback':'')+'</small>':'')+'<div class="grid actions"><button id="editPossession" class="outline"'+(storageBlocked?' disabled':'')+'>Edit</button><button id="endPossession" class="primary"'+(storageBlocked?' disabled':'')+'>End Possession</button></div></section>'
+    :'<section class="panel stack"><h3>'+(last?'Between possessions':'Ready to start')+'</h3>'+(last?'<p class="muted">Last: '+esc(gameTeam(game,last.teamId).abbreviation)+' · '+esc(outcomeHistoryLabel(last))+'</p>':'')+'<button class="primary full big-action" id="startPossession"'+(storageBlocked?' disabled':'')+'>Start '+(last?'Next ':'')+'Possession</button><button id="recordEvent" class="outline full"'+(storageBlocked?' disabled':'')+'>Record Event</button></section>')
+    +'<button class="outline full" id="history">Possession History ('+game.history.length+')</button>'+quarterSummary(game);
   if(p){$('editPossession').onclick=()=>go('edit-possession');$('endPossession').onclick=()=>go('end-possession');}
-  else $('startPossession').onclick=()=>go('start-possession');
+  else {$('startPossession').onclick=()=>go('start-possession');$('recordEvent').onclick=()=>go('event');}
   $('history').onclick=()=>go('history');
 }
 function presetButton(label,action,value){
@@ -323,17 +499,19 @@ function renderPossessionEditor(edit){
   const teamButtons=(action,field)=>'<div class="presets" style="--cols:2">'+teams.map(t=>presetButton(field?t.identifier+' · '+t.abbreviation:t.abbreviation,action,t.teamId)).join('')+'</div>';
   root.innerHTML='<h2>'+(edit?'Edit Possession':'Start Possession')+'</h2>'
     +'<section class="panel entry-panel"><h3>Possessing team</h3>'+teamButtons('team',false)
-    +'<div class="kickoff-options"><label class="check"><input id="followingKickoff" type="checkbox">Following kickoff</label><label class="check" id="touchbackRow"><input id="kickoffTouchback" type="checkbox">Kickoff touchback</label></div></section>'
+    +'<div class="kickoff-options" id="kickoffOptions"><label class="check"><input id="followingKickoff" type="checkbox">Following kickoff</label><label class="check" id="touchbackRow"><input id="kickoffTouchback" type="checkbox">Kickoff touchback</label></div></section>'
     +'<section class="panel entry-panel"><div class="row spread"><h3>Starting field position</h3><output id="fieldDisplay" class="entry-value"></output></div><h4>Field side</h4>'+teamButtons('side',true)
     +'<h4>Yard line</h4>'+presetRow([['1–9',0],10,20,30,40,50],'yardTens')+fineRow('yard',[0,1,5])+'</section>'
     +'<section class="panel entry-panel"><div class="row spread"><h3>Starting clock</h3><output id="clockDisplay" class="entry-value"></output></div>'
     +presetRow([['Q1',1],['Q2',2],['Q3',3],['Q4',4]],'quarter')
-    +'<h4>Minutes</h4>'+fineRow('minute',[0,5,10,15])
-    +'<h4>Seconds</h4>'+presetRow([0,10,20,30,40,50],'secondTens')+fineRow('second',[0,1,5])+'</section>'
+    +(game.ruleSet==='College'?'<h4>College overtime</h4>'+presetRow([['−',-1],['OT1',5],['OT2',6],['OT3',7],['+',1]],'ot'):'')
+    +'<div id="timedClock" class="stack compact-clock"><h4>Minutes</h4>'+fineRow('minute',[0,5,10,15])
+    +'<h4>Seconds</h4>'+presetRow([0,10,20,30,40,50],'secondTens')+fineRow('second',[0,1,5])+'</div><small id="otNotice" hidden></small></section>'
     +'<p id="formError" class="error" role="alert"></p><div class="grid entry-actions"><button id="cancelPossession" class="outline">Cancel</button><button id="confirmPossession" class="primary"'+(storageBlocked?' disabled':'')+'>'+(edit?'Save Changes':'Confirm Start')+'</button></div>';
   const buttons=[...root.querySelectorAll('[data-action]')];
   function refresh(){
-    $('fieldDisplay').textContent=fieldLabel(game,draft);$('clockDisplay').textContent='Q'+draft.quarter+' · '+clockLabel(draft.clockSeconds);
+    $('fieldDisplay').textContent=fieldLabel(game,draft);$('clockDisplay').textContent=periodLabel(draft.quarter)+' · '+clockLabel(draft.clockSeconds);
+    const ot=isOvertime(draft.quarter);$('kickoffOptions').hidden=ot;$('timedClock').hidden=ot;$('otNotice').hidden=!ot;$('otNotice').textContent=isShootout(game,draft.quarter)?'Two-point shootout · 2 possible points':'Untimed traditional possession · 7 possible points';
     $('followingKickoff').checked=draft.followingKickoff;
     $('touchbackRow').hidden=!draft.followingKickoff;$('kickoffTouchback').checked=draft.kickoffTouchback;
     const mins=Math.floor(draft.clockSeconds/60),secs=draft.clockSeconds%60;
@@ -346,6 +524,7 @@ function renderPossessionEditor(edit){
       if(a==='yardOnes'){selected=!mid&&draft.yardLine%10===n;disabled=mid;}
       if(a==='yardStep')disabled=mid||(n<0&&draft.yardLine===1);
       if(a==='quarter')selected=draft.quarter===n;
+      if(a==='ot'){selected=n>=5&&draft.quarter===n;disabled=(n===-1&&draft.quarter<=5)||(n===1&&draft.quarter>=MAX_PERIOD);if(n===1)b.textContent=draft.quarter>7?'OT'+(draft.quarter-4)+' +':'+';}
       if(a==='minute'){selected=mins===n;disabled=n>game.quarterLength;}
       if(a==='minuteStep')disabled=(n<0&&mins===0)||(n>0&&max);
       if(a==='secondTens'){selected=Math.floor(secs/10)*10===n;disabled=max;}
@@ -359,9 +538,11 @@ function renderPossessionEditor(edit){
     if(a==='team'){
       const previous=draft.teamId;draft.teamId=v;
       if(draft.kickoffTouchback&&draft.fieldSideId===previous)draft.fieldSideId=v;
+      if(isOvertime(draft.quarter)&&draft.fieldSideId===otherTeam(game,previous))draft.fieldSideId=otherTeam(game,v);
     }
     else if(a==='side')draft.fieldSideId=v;
-    else if(a==='quarter')draft.quarter=n;
+    else if(a==='quarter')changePossessionPeriod(game,draft,n,db.settings);
+    else if(a==='ot')changePossessionPeriod(game,draft,n>=5?n:n===1?Math.min(MAX_PERIOD,Math.max(5,draft.quarter+1)):Math.max(5,draft.quarter-1),db.settings);
     else if(a.startsWith('yard'))draft.yardLine=yardValue(draft.yardLine,{yardTens:'tens',yardOnes:'ones',yardStep:'step'}[a],n);
     else draft.clockSeconds=clockValue(draft.clockSeconds,game.quarterLength,a,n);
     refresh();
@@ -372,7 +553,13 @@ function renderPossessionEditor(edit){
   };
   $('kickoffTouchback').onchange=e=>{draft.kickoffTouchback=e.target.checked;if(draft.kickoffTouchback)applyTouchback(draft,db.settings);refresh();};
   $('cancelPossession').onclick=()=>go('current');
-  $('confirmPossession').onclick=()=>{try{commit(d=>edit?editPossession(d,game.id,draft):startPossession(d,game.id,draft));go('current');}catch(e){showError(e);}};
+  $('confirmPossession').onclick=()=>{try{
+    if(!edit){
+      const pending=quarterDecision(game,draft.quarter);
+      if(pending){askScoringQuarter(game,pending,decision=>commit(d=>startPossession(d,game.id,draft,decision)));return;}
+    }
+    commit(d=>edit?editPossession(d,game.id,draft):startPossession(d,game.id,draft));go('current');
+  }catch(e){showError(e);}};
   refresh();
 }
 function outcomeHistoryLabel(p){
@@ -383,7 +570,7 @@ function outcomeHistoryLabel(p){
 function scoringHistoryLabel(g,p){
   if(!p.actualPoints)return '';
   const team=gameTeam(g,p.scoringTeamId);
-  let text=(team?.abbreviation||'?')+' +'+p.actualPoints+' · Q'+p.scoringQuarter;
+  let text=(team?.abbreviation||'?')+' +'+p.actualPoints+' · '+periodLabel(p.scoringQuarter);
   if(p.patResult)text+=' · '+(p.patResult==='Not Attempted'?'PAT not attempted':p.patAttempt+'-point PAT '+p.patResult.toLowerCase());
   return text;
 }
@@ -391,7 +578,7 @@ function renderEndPossession(){
   const g=activeGame(),p=g?.currentPossession;
   if(!p){go('current');return;}
   root.innerHTML='<h2>End Possession</h2><section class="panel end-start"><h3>'+esc(gameTeam(g,p.teamId).abbreviation)+'</h3>'+possessionSummary(g,p)+'</section>'
-    +'<section class="panel stack"><div id="outcomePicker"><h3>Outcome</h3><div id="outcomes" class="grid outcome-grid">'+OUTCOMES.map(o=>'<button class="preset" data-outcome="'+esc(o)+'" aria-pressed="false">'+esc(o)+'</button>').join('')+'</div></div>'
+    +'<section class="panel stack"><div id="outcomePicker"><h3>Outcome</h3><div id="outcomes" class="grid outcome-grid">'+outcomesFor(g,p).map(o=>'<button class="preset" data-outcome="'+esc(o)+'" aria-pressed="false">'+esc(o)+'</button>').join('')+'</div></div>'
     +'<div id="outcomeChosen" hidden class="row spread"><div><small>Outcome</small><h3 id="chosenLabel"></h3></div><button id="changeOutcome" class="outline">Change</button></div>'
     +'<div id="outcomeDetails" class="stack" hidden></div><div id="outcomePreview" class="score-preview" role="status" hidden></div>'
     +'<label>Notes (optional)<textarea id="outcomeNotes" rows="2" maxlength="2000"></textarea></label></section>'
@@ -405,7 +592,7 @@ function renderEndPossession(){
     $('confirmEnd').disabled=storageBlocked||!result;
     $('outcomePreview').hidden=!result;
     if(!result)return;
-    const score=result.actualPoints?esc(gameTeam(g,result.scoringTeamId).abbreviation)+' +'+result.actualPoints+' points · Q'+result.scoringQuarter:'No scoring points';
+    const score=result.actualPoints?esc(gameTeam(g,result.scoringTeamId).abbreviation)+' +'+result.actualPoints+' points · '+periodLabel(result.scoringQuarter):'No scoring points';
     const efficiency=result.potentialPoints?result.offensivePoints+'/'+result.potentialPoints+' offensive points':'Excluded from offensive efficiency';
     $('outcomePreview').innerHTML='<strong>'+score+'</strong><small>'+esc(gameTeam(g,p.teamId).abbreviation)+' · '+efficiency+'</small>';
   }
@@ -422,11 +609,12 @@ function renderEndPossession(){
         +group('Attempt',[1,2].map(n=>choice(n===1?'1 Point':'2 Points','patAttempt',n,details.patAttempt===n&&details.patResult!=='Not Attempted',details.patResult==='Not Attempted')))
         +group('Result',PAT_RESULTS.map(r=>choice(r,'patResult',r,details.patResult===r)));
     }
-    if(isScoringOutcome(selected,details))html+=group('Scoring quarter',[1,2,3,4].map(q=>choice('Q'+q,'scoringQuarter',q,details.scoringQuarter===q,q<p.quarter)));
+    if(isScoringOutcome(selected,details)&&!isOvertime(p.quarter))html+=group('Scoring quarter',[1,2,3,4].map(q=>choice(periodLabel(q),'scoringQuarter',q,details.scoringQuarter===q,q<p.quarter)));
     $('outcomeDetails').innerHTML=html;
     for(const b of $('outcomeDetails').querySelectorAll('[data-detail]'))b.onclick=()=>{
       const key=b.dataset.detail,value=b.dataset.value;
       details[key]=key==='defensiveTouchdown'?value==='true':key==='patAttempt'||key==='scoringQuarter'?Number(value):value;
+      if(key==='scoringQuarter')details.scoringQuarterConfirmed=true;
       refreshDetails();
     };
     refreshPreview();
@@ -443,9 +631,20 @@ function renderEndPossession(){
 }
 function renderHistory(){
   const g=activeGame();if(!g){go('current');return;}
-  root.innerHTML='<div class="row spread"><h2>Possession History</h2><button id="backCurrent" class="outline">Back</button></div><div class="muted">'+esc(gameTitle(g))+'</div>'
-    +(g.history.length?g.history.map((p,i)=>'<section class="panel history-item"><div class="row spread"><h3>'+esc((i+1)+'. '+gameTeam(g,p.teamId).abbreviation)+'</h3><strong>'+esc(outcomeHistoryLabel(p))+'</strong></div><div class="muted">Q'+p.quarter+' · '+clockLabel(p.clockSeconds)+' · '+esc(fieldLabel(g,p))+'</div>'+(p.actualPoints?'<div class="score-line">'+esc(scoringHistoryLabel(g,p))+'</div>':'')+'<div class="muted">'+(p.potentialPoints===0?'Excluded from efficiency':p.offensivePoints+'/'+p.potentialPoints+' offensive points')+'</div>'+(p.notes?'<p>'+esc(p.notes)+'</p>':'')+'</section>').join(''):'<p class="muted">No completed possessions yet.</p>');
+  root.innerHTML='<div class="row spread"><h2>Possession History</h2><button id="backCurrent" class="outline">Back</button></div><div class="muted">'+esc(gameTitle(g))+'</div>'+quarterSummary(g)+'<p id="formError" class="error" role="alert"></p>'
+    +(g.history.length?g.history.map((p,i)=>{
+      const event=p.kind==='event',team=gameTeam(g,p.teamId);
+      const context=event?periodLabel(p.quarter)+' · Between possessions':periodLabel(p.quarter)+' · '+clockLabel(p.clockSeconds)+' · '+esc(fieldLabel(g,p));
+      const controls=event?'<div class="grid history-actions"><button class="outline" data-edit-event="'+esc(p.id)+'">Edit event</button><button class="outline" data-delete-event="'+esc(p.id)+'">Delete event</button></div>':p.actualPoints&&!isOvertime(p.quarter)?'<button class="outline full history-actions" data-correct-period="'+esc(p.id)+'">Correct scoring quarter</button>':'';
+      return '<section class="panel history-item"><div class="row spread"><h3>'+esc((i+1)+'. '+(team?.abbreviation||'?'))+'</h3><strong>'+esc(outcomeHistoryLabel(p))+'</strong></div><div class="muted">'+context+'</div>'+(p.actualPoints?'<div class="score-line">'+esc(scoringHistoryLabel(g,p))+'</div>':'')+'<div class="muted">'+(p.potentialPoints===0?'Excluded from efficiency':p.offensivePoints+'/'+p.potentialPoints+' offensive points')+'</div>'+(p.notes?'<p>'+esc(p.notes)+'</p>':'')+controls+'</section>';
+    }).join(''):'<p class="muted">No completed possessions or events yet.</p>');
   $('backCurrent').onclick=()=>go('current');
+  root.querySelectorAll('[data-edit-event]').forEach(b=>b.onclick=()=>{renderBetweenEvent(b.dataset.editEvent);window.scrollTo(0,0);});
+  root.querySelectorAll('[data-delete-event]').forEach(b=>b.onclick=()=>{
+    if(!window.confirm('Delete this event? Any points from the event will be removed.'))return;
+    try{commit(d=>deleteBetweenEvent(d,g.id,b.dataset.deleteEvent));renderHistory();}catch(e){showError(e);}
+  });
+  root.querySelectorAll('[data-correct-period]').forEach(b=>b.onclick=()=>{editRecordedQuarter(b.dataset.correctPeriod);window.scrollTo(0,0);});
 }
 function renderGames(){
   const games=[...db.games].sort((a,b)=>b.lastActiveAt.localeCompare(a.lastActiveAt));
@@ -547,5 +746,6 @@ if('serviceWorker' in navigator){
 </script>
 </body>
 </html>
+
 
 
