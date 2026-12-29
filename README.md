@@ -1,6 +1,6 @@
-# Football Possession Tracker — Stage 5 (v1.5.0)
+# Football Possession Tracker — Stage 6 (v1.6.0)
 
-Mobile-first, offline-first PWA. This is the fifth development checkpoint after the tested counter POC (v1.0.1) and accepted Stages 1–4 (v1.1.0–v1.4.0), not the complete tracker.
+Mobile-first, offline-first PWA. This is the sixth development checkpoint after the tested counter POC (v1.0.1) and accepted Stages 1–5 (v1.1.0–v1.5.0), ready for device acceptance and real-world testing.
 
 ## Stage 1
 - New game setup with configurable rule set, game type, quarter length, date, neutral site, two team snapshots and distinct one-letter field identifiers.
@@ -40,25 +40,37 @@ Mobile-first, offline-first PWA. This is the fifth development checkpoint after 
 - Completed games are read-only, including historical possessions/events and scoring quarters. My Games opens a completed-game summary without activating it or changing another game's status.
 - Reopen requires a non-blank reason and automatically returns the game to In Progress. Timestamped reopen/finalize events and all previous notes are preserved. Re-finalize after corrections.
 - When the active game is finalized, the most recently active remaining unfinished game is automatically restored as the active game (or there is no active game if none remains). The completed summary remains visible until navigation or reload. Reopening a completed game suspends another active game and retains that game's unfinished possession.
-- Existing database key/schema are unchanged. Finalization fields are additive. Game export and backup/restore will arrive in Stage 6.
+- Existing database key/schema are unchanged. Finalization fields are additive. Game export and backup/restore are available in Stage 6.
+
+## Stage 6
+- Export Game from current and completed games; Export All Games from My Games or Settings. Choose Game Summary (one row per game) or Detailed History (one row per recorded possession/event, chronological within each game).
+- Download CSV (UTF-8 with BOM, proper quotes and multiline cells) or Copy for Google Sheets (tab-separated, flattened tabs/newlines within cells to maintain one row per record). Text that begins with potential spreadsheet formula operators is prefixed with an apostrophe. If clipboard writing is unavailable, select/copy the fallback text manually and confirm.
+- Summary includes game metadata, team IDs/names/snapshots, score, qualifying/earned/possible totals, efficiency %, Q1–Q4 and total overtime points, status and timestamps. Detailed export includes game and record IDs, record number/type, team, start period/time/field, outcome, scoring attribution, PAT, exclusion, notes and timestamps. A zero-denominator percentage exports as blank; numerator and denominator remain numeric. Unfinished possessions are included in full backup, not detailed history.
+- Last export timestamp and content revision tracked per included game; subsequent content changes (including status changes) mark the game Modified since export. Navigation alone does not. CSV download requests are recorded when initiated, since the browser cannot report whether the user ultimately saved the file. Clipboard is marked after successful copy or explicit manual confirmation. Empty games are not marked as exported by a header-only detailed export. Backup downloads do not mark games exported. Export metadata can be recorded even for read-only completed games without changing their content.
+- Settings defaults: College/Regular/15-minute quarter, 25-yard kickoff touchback, 1 Point/Good PAT, one decimal place for efficiency. Configure touchback 1–50, PAT result and attempt, efficiency precision 0–3, rule set, type and quarter length. Existing game setup and scored history are not modified by defaults.
+- Settings > Backup & Restore downloads a versioned JSON snapshot of all football tracker data: current games, completed games, histories/events, saved teams, identifiers, game notes, lifecycle, export metadata, settings and active game. The POC counter is separate and not part of this database.
+- Restore is a full replacement, not merge. Choose a JSON file; validate structure, team IDs/references, status/current state, history scores, settings and lifecycle before previewing its counts. Require explicit replacement acknowledgement. Cancellation/invalid file leaves current data untouched. On confirmation revalidate and perform one storage write; quota failure and stale storage reject the replacement. An explicitly confirmed valid backup can also replace corrupt storage. Files above 20 MiB are refused. Backup version and database schema are checked; unsupported formats are rejected rather than silently migrated.
+- App database remains schema 1; new content revision and export metadata fields are additive and old games can load without migration. Versioned backup envelope is independent of the schema. Backups contain local private data; keep them safe.
 
 ## PWA release
 The manifest installation identity, start URL, service-worker scope, icons, and manually applied update flow are retained from the POC. A release must change the HTML meta version, visible version, and SW version together. The worker refuses to prepare a release with mismatched versions. Publish matching files to the same HTTPS GitHub Pages path. Do not clear site data or uninstall the application.
 
 ## Testing
-Run `node tests/model.cjs`, `node tests/possession-model.cjs`, `node tests/scoring-model.cjs` `node tests/special-model.cjs` and `node tests/management-model.cjs` for data-model and JS parse tests (no external dependencies).
-Optional browser acceptance tests are available as `node tests/stage1.cjs`, `node tests/stage2.cjs`, `node tests/stage3.cjs` `node tests/stage4.cjs` and `node tests/stage5.cjs` with Node, Playwright and Chromium installed; set CHROMIUM_PATH to the browser executable as needed.
+Run `node tests/model.cjs`, `node tests/possession-model.cjs`, `node tests/scoring-model.cjs` `node tests/special-model.cjs`, `node tests/management-model.cjs`, `node tests/portability-model.cjs` and `node tests/restore-write.cjs` for data-model and JS parse tests (no external dependencies).
+Optional browser acceptance tests are available as `node tests/stage1.cjs`, `node tests/stage2.cjs`, `node tests/stage3.cjs` `node tests/stage4.cjs`, `node tests/stage5.cjs` and `node tests/stage6.cjs` with Node, Playwright and Chromium installed; set CHROMIUM_PATH to the browser executable as needed.
 
 Android acceptance:
-1. Apply 1.5.0; verify previous games, score/efficiency, event records and unfinished overtime possession.
-2. Edit a completed possession's start, outcome and notes; confirm score/efficiency and history count. Cancel a further edit and verify it did not persist.
-3. Delete a completed possession, cancel first, then confirm; verify recalculation and that other records/current possession are unchanged.
-4. End any active possession and finalize a game with an optional note. Verify final scoring-quarter confirmation if applicable, status Completed, final score/quarter totals, qualifying possession counts, and read-only history.
-5. Verify My Games opens completed summaries without activating them. Check reopening rejects a blank reason and succeeds with a non-blank reason.
-6. Edit the reopened game and re-finalize offline. Verify all lifecycle entries, notes and timestamps remain intact after relaunch. Switch to another unfinished game and verify its possession is intact.
+1. Apply 1.6.0; verify existing completed and unfinished games and lifecycle history.
+2. Download a full backup before testing restore. Verify filename and JSON download.
+3. Test game and all-game summary/detail CSV exports and clipboard pasting into a blank spreadsheet. Check column alignment, scores, IDs, history count, no unfinished record in detailed export, and no game content change.
+4. Verify export timestamp and Modified since export after a content change, then re-export.
+5. Change and test defaults (game type, rule set, quarter length, touchback, PAT attempt/result, percentage precision); confirm new-game/possession defaults and display.
+6. Using a disposable test change, select the backed-up JSON, review counts and cancel; verify current data unchanged. Select invalid JSON and verify rejection. Confirm restore only after backup and confirmation, then verify saved games/teams/settings and active unfinished possession.
+7. Repeat export and full backup/restore offline and reopen the app.
 
 ## Scope and limitations
-Stage 6 adds exports, full backup/restore and remaining configurable defaults. Whole-game deletion is not included; only history record deletion is supported. College overtime periods are manually selected; the application is not a rule-enforcement engine. Non-college overtime is deferred. This build is for staged testing; full game support is not yet complete. Game setup and saved team records persist locally only; there is no cloud synchronization. Browser storage is not a substitute for backup. This version intentionally leaves the POC counter inaccessible from the tracker UI but does not remove its stored value. Whole games cannot yet be deleted.
+Stage 7 is device and real-world football testing. Whole-game deletion is not included; only history record deletion is supported. College overtime periods are manually selected; the application is not a rule-enforcement engine. Non-college overtime is deferred. This build is for staged testing; full game support is not yet complete. Game setup and saved team records persist locally only; there is no cloud synchronization. Browser storage is not a substitute for backup. This version intentionally leaves the POC counter inaccessible from the tracker UI but does not remove its stored value. Whole games cannot yet be deleted.
+
 
 
 
