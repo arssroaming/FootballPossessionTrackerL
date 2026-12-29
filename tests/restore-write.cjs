@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const path=require('node:path');
+const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+const model=html.match(/<script id="model">([\s\S]*?)<\/script>/)[1];
+const restore=html.slice(html.indexOf('function replaceDatabaseFromBackup('),html.indexOf('function renderBackup('));
+const setup=String.raw`
+let db=initial(),lastRaw=JSON.stringify(db),storageBlocked=false,selectedCompletedGameId=null,exportScope=null;
+let raw=lastRaw,fail=false;
+const localStorage={getItem:()=>raw,setItem:(key,value)=>{if(fail)throw Error('quota');raw=value;}};
+const key='test',shown={hidden:true};const $=()=>shown;const storageOK=()=>{};
+const form={name:'Backup restore test',date:'2026-12-29',gameType:'Bowl',ruleSet:'College',quarterLength:15,neutralSite:false,away:{name:'Nebraska',abbreviation:'NEB',identifier:'N'},home:{name:'Iowa',abbreviation:'IOWA',identifier:'I'}};
+const candidate=initial();createGame(candidate,form);
+candidate.settings.kickoffTouchback=30;
+`;
+const test=String.raw`
+const original=JSON.stringify(db);
+fail=true;assert.throws(()=>replaceDatabaseFromBackup(candidate),/quota/);
+assert.equal(JSON.stringify(db),original);assert.equal(raw,lastRaw);
+fail=false;raw='different';assert.throws(()=>replaceDatabaseFromBackup(candidate),/changed/);assert.equal(JSON.stringify(db),original);
+raw=lastRaw;
+const invalid=structuredClone(candidate);invalid.settings.precision=99;
+assert.throws(()=>replaceDatabaseFromBackup(invalid),/precision/);assert.equal(raw,lastRaw);assert.equal(JSON.stringify(db),original);
+replaceDatabaseFromBackup(candidate);
+assert.equal(db.games.length,1);assert.equal(db.settings.kickoffTouchback,30);assert.equal(raw,lastRaw);assert.equal(db.revision,1);
+assert.equal(JSON.parse(raw).activeGameId,candidate.activeGameId);
+lastRaw='corrupt JSON';raw=lastRaw;storageBlocked=true;
+replaceDatabaseFromBackup(candidate);assert.equal(storageBlocked,false);assert.equal(db.games.length,1);
+`;
+vm.runInNewContext(model+setup+restore+test,{assert,structuredClone,crypto:require('node:crypto').webcrypto});
+console.log('PASS: restore validates before writing, rejects stale storage, preserves old data on quota failure, and restores a confirmed snapshot atomically.');
