@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#10152a">
-<meta name="app-version" content="1.5.0">
+<meta name="app-version" content="1.6.0">
 <title>Football Possession Tracker</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon-192.png">
@@ -24,10 +24,12 @@ nav{background:var(--panel);border-bottom:1px solid var(--line);display:grid;gap
 .quarter-summary{margin-top:10px}.quarter-summary summary{cursor:pointer;font-weight:700;font-size:.95rem}.score-table-scroll{overflow-x:auto;margin-top:10px}.score-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.85rem}.score-table td,.score-table th{padding:8px 6px;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}.score-table th:first-child{text-align:left}.score-table td:last-child,.score-table th:last-child{background:#233251}.history-actions{margin-top:10px}.history-actions button,.history-actions{min-height:44px}.compact-clock{gap:6px}.period-dialog{background:var(--panel);color:#f5f7ff;border:1px solid #6581ca;border-radius:16px;padding:18px;width:min(92vw,440px)}.period-dialog::backdrop{background:#070b18bb}.period-dialog p{font-size:.95rem}.period-dialog .grid{margin-top:10px}.pos-summary strong{overflow-wrap:anywhere}
 
 .qualifying-stat{display:grid;gap:3px;text-align:center;background:#131b31;border-radius:10px;padding:10px 4px}.qualifying-stat span{font-weight:700}.qualifying-stat strong{font-size:1.8rem;font-variant-numeric:tabular-nums}.lifecycle-summary{margin-top:10px}.lifecycle-summary summary{cursor:pointer;font-weight:700;font-size:.95rem}.lifecycle-list{margin-top:10px;display:grid;gap:10px}.lifecycle-item{border-top:1px solid var(--line);padding-top:8px}.lifecycle-item p{white-space:pre-wrap;overflow-wrap:anywhere}.lifecycle-item small{text-align:right}.game-card span:last-child{font-variant-numeric:tabular-nums}
+
+.export-link{display:grid;gap:6px;margin:12px 0}.export-link small{text-align:center}.export-link+.panel{margin-top:12px}#exportMessage:empty,#backupMessage:empty{display:none}#clipboardText{font-family:ui-monospace,monospace;font-size:.8rem}#restoreFile{padding:8px;font-size:.76rem}#restoreFile::file-selector-button{background:#303c5f;color:#fff;border:0;border-radius:6px;padding:8px}#restoreConfirmCheck{flex-shrink:0}
 </style>
 </head>
 <body>
-<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.5.0</span></header>
+<header><button id="menuButton" class="menu" aria-label="Open navigation" aria-expanded="false">☰</button><h1>Possession Tracker</h1><span class="version" id="version">1.6.0</span></header>
 <nav id="menu" hidden aria-label="Main navigation"><button data-view="current">Current Game</button><button data-view="games">My Games</button><button data-view="teams">Teams</button><button data-view="settings">Settings</button></nav>
 <main>
 <div id="storageError" class="panel error" role="alert" hidden></div>
@@ -91,15 +93,17 @@ function snapshotTeam(db,input){
 function activateGame(db,id){
   const game=db.games.find(g=>g.id===id);
   if(!game||game.status==='Completed')throw Error('This game cannot be activated.');
-  for(const g of db.games)if(g.id!==id&&g.status==='In Progress')g.status='Suspended';
-  game.status='In Progress';game.lastActiveAt=now();db.activeGameId=id;
+  const timestamp=now();
+  for(const g of db.games)if(g.id!==id&&g.status==='In Progress'){g.status='Suspended';touchGame(g,timestamp);}
+  if(game.status!=='In Progress'){game.status='In Progress';touchGame(game,timestamp);}
+  game.lastActiveAt=timestamp;db.activeGameId=id;
 }
 function createGame(db,form){
   validateGame(form);
   const away=snapshotTeam(db,form.away),home=snapshotTeam(db,form.home);
   if(away.teamId===home.teamId)throw Error('Choose two different teams.');
   const timestamp=now();
-  const game={id:uid(),name:clean(form.name),date:form.date,gameType:form.gameType,ruleSet:form.ruleSet,quarterLength:form.quarterLength,neutralSite:!!form.neutralSite,away,home,status:'In Progress',createdAt:timestamp,updatedAt:timestamp,lastActiveAt:timestamp,phase:'between',currentPossession:null,history:[],lifecycle:[],notes:[],lastExportAt:null};
+  const game={id:uid(),name:clean(form.name),date:form.date,gameType:form.gameType,ruleSet:form.ruleSet,quarterLength:form.quarterLength,neutralSite:!!form.neutralSite,away,home,status:'In Progress',createdAt:timestamp,updatedAt:timestamp,lastActiveAt:timestamp,phase:'between',currentPossession:null,history:[],lifecycle:[],notes:[],lastExportAt:null,contentRevision:0};
   db.games.push(game);activateGame(db,game.id);return game;
 }
 function saveTeam(db,input,id){
@@ -136,7 +140,7 @@ function changePossessionPeriod(g,p,q,settings){
     if(!isOvertime(old)||isShootout(g,old)!==isShootout(g,q)){overtimeDefaults(g,p,q);}
     else p.quarter=q;
   }else if(isOvertime(old)){
-    p.quarter=q;p.clockSeconds=g.quarterLength*60;p.followingKickoff=false;p.kickoffTouchback=false;applyTouchback(p,settings);
+    p.quarter=q;p.clockSeconds=g.quarterLength*60;p.followingKickoff=false;p.kickoffTouchback=false;p.fieldSideId=p.teamId;p.yardLine=25;
   }else p.quarter=q;
 }
 function quarterDecision(g,nextQuarter){
@@ -164,7 +168,7 @@ function correctScoringQuarter(d,id,recordId,q){
   const g=activeGameEdit(d,id),r=g.history.find(h=>h.id===recordId&&h.kind==='possession');
   if(!r?.actualPoints)throw Error('Scoring possession not found.');
   validateScoringQuarter(g,r,q);
-  r.scoringQuarter=q;r.scoringQuarterConfirmed=true;r.updatedAt=now();g.updatedAt=r.updatedAt;
+  r.scoringQuarter=q;r.scoringQuarterConfirmed=true;r.updatedAt=now();touchGame(g,r.updatedAt);
 }
 function newPossessionDraft(g,settings){
   const last=lastPossession(g),latest=lastRecord(g);
@@ -173,7 +177,7 @@ function newPossessionDraft(g,settings){
   const quarter=halftime?3:(latest?.scoringQuarter??latest?.quarter??last?.scoringQuarter??last?.quarter??1);
   const followingKickoff=latest?.kind==='event'?isReturnTD(latest.outcome):(!last||halftime||last?.outcome==='Touchdown'||last?.outcome==='Field Goal Made'||last?.defensiveTouchdown===true);
   const clockSeconds=last&&quarter===last.quarter&&last.clockSeconds!==null?last.clockSeconds:g.quarterLength*60;
-  const draft={teamId,fieldSideId:teamId,yardLine:clamp(settings.kickoffTouchback??25,1,50),quarter,clockSeconds,followingKickoff,kickoffTouchback:followingKickoff};
+  const draft={teamId,fieldSideId:teamId,yardLine:followingKickoff?clamp(settings.kickoffTouchback??25,1,50):25,quarter,clockSeconds,followingKickoff,kickoffTouchback:followingKickoff};
   if(isOvertime(quarter))overtimeDefaults(g,draft,quarter);
   return draft;
 }
@@ -227,7 +231,7 @@ function startPossession(d,id,p,decision=null){
   const timestamp=now();
   resolvePriorScore(g,p.quarter,decision,timestamp);
   g.currentPossession={id:uid(),kind:'possession',...possessionFields(p),createdAt:timestamp,updatedAt:timestamp};
-  g.phase='possessing';g.updatedAt=timestamp;
+  g.phase='possessing';touchGame(g,timestamp);
   return g.currentPossession;
 }
 function editPossession(d,id,p){
@@ -236,7 +240,7 @@ function editPossession(d,id,p){
   validatePossession(g,p);
   const timestamp=now();
   Object.assign(g.currentPossession,possessionFields(p),{updatedAt:timestamp});
-  g.updatedAt=timestamp;
+  touchGame(g,timestamp);
 }
 const OUTCOMES = ['Touchdown','Field Goal Made','Field Goal Missed','Punt','Interception','Fumble Lost','Turnover on Downs','Safety','Kneel','End of Half','End of Game'];
 const SHOOTOUT_OUTCOMES=['Two-Point Conversion Made','Two-Point Conversion Missed'];
@@ -293,7 +297,7 @@ function endPossession(d,id,possessionId,outcome,notes,details={}){
   const timestamp=now();
   const record={...g.currentPossession,...scoring,notes:clean(notes),endedAt:timestamp,updatedAt:timestamp};
   g.history.push(record);
-  g.currentPossession=null;g.phase='between';g.updatedAt=timestamp;
+  g.currentPossession=null;g.phase='between';touchGame(g,timestamp);
   return record;
 }
 const BETWEEN_EVENTS = ['Kickoff Return TD','Punt Return TD','Kickoff Return Fumble Lost','Punt Return Fumble Lost','Muffed Kickoff','Muffed Punt','Successful Onside Kick','Double Turnover','Other'];
@@ -318,16 +322,16 @@ function saveBetweenEvent(d,id,draft,eventId=null){
   if(eventId){
     const r=g.history.find(h=>h.id===eventId&&h.kind==='event');
     if(!r)throw Error('Event not found.');
-    Object.assign(r,fields,{updatedAt:timestamp});g.updatedAt=timestamp;return r;
+    Object.assign(r,fields,{updatedAt:timestamp});touchGame(g,timestamp);return r;
   }
   if(g.phase!=='between'||g.currentPossession!==null)throw Error('End the current possession before recording a between-possession event.');
   const r={id:uid(),...fields,createdAt:timestamp,endedAt:timestamp,updatedAt:timestamp};
-  g.history.push(r);g.updatedAt=timestamp;return r;
+  g.history.push(r);touchGame(g,timestamp);return r;
 }
 function deleteBetweenEvent(d,id,eventId){
   const g=activeGameEdit(d,id),index=g.history.findIndex(h=>h.id===eventId&&h.kind==='event');
   if(index<0)throw Error('Event not found.');
-  g.history.splice(index,1);g.updatedAt=now();
+  g.history.splice(index,1);touchGame(g);
 }
 function quarterTotals(g){
   const periods=new Set([1,2,3,4]);
@@ -347,12 +351,12 @@ function editRecordedPossession(d,id,recordId,p,outcome,notes,details={}){
   const scoring=calculateOutcome(g,p,outcome,{...details,scoringQuarterConfirmed:true});
   const timestamp=now();
   Object.assign(r,possessionFields(p),scoring,{notes:clean(notes),updatedAt:timestamp});
-  g.updatedAt=timestamp;return r;
+  touchGame(g,timestamp);return r;
 }
 function deleteRecordedPossession(d,id,recordId){
   const g=activeGameEdit(d,id),index=g.history.findIndex(h=>h.id===recordId&&h.kind==='possession');
   if(index<0)throw Error('Recorded possession not found.');
-  g.history.splice(index,1);g.updatedAt=now();
+  g.history.splice(index,1);touchGame(g);
 }
 function finalizationQuarter(g){
   const last=lastPossession(g);
@@ -368,7 +372,7 @@ function finalizeGame(d,id,note='',decision=null){
     const r=g.history.find(h=>h.id===pending.recordId);
     r.scoringQuarter=decision.quarter;r.scoringQuarterConfirmed=true;r.updatedAt=timestamp;
   }
-  g.status='Completed';g.finalizedAt=timestamp;g.updatedAt=timestamp;
+  g.status='Completed';g.finalizedAt=timestamp;touchGame(g,timestamp);
   g.lifecycle.push({id:uid(),action:'Finalized',timestamp,note:clean(note)});
   d.activeGameId=null;
   const next=d.games.filter(x=>x.id!==id&&x.status!=='Completed').sort((a,b)=>b.lastActiveAt.localeCompare(a.lastActiveAt))[0];
@@ -382,9 +386,133 @@ function reopenGame(d,id,reason){
   if(!note)throw Error('A reason for reopening is required.');
   if(g.currentPossession!==null||g.phase!=='between')throw Error('This completed game has an invalid possession state.');
   const timestamp=now();
-  g.status='In Progress';g.reopenedAt=timestamp;g.updatedAt=timestamp;
+  g.status='In Progress';g.reopenedAt=timestamp;touchGame(g,timestamp);
   g.lifecycle.push({id:uid(),action:'Reopened',timestamp,note});
   activateGame(d,id);return g;
+}
+// The backup envelope has a separate version from the local database schema.
+const BACKUP_FORMAT='FootballPossessionTrackerBackup';
+const BACKUP_VERSION=1;
+const APP_VERSION='1.6.0';
+const gameRevision=g=>g.contentRevision??0;
+function touchGame(g,timestamp=now()){
+  g.updatedAt=timestamp;g.contentRevision=gameRevision(g)+1;
+}
+function validateSettings(s){
+  if(!s||!RULE_SETS.includes(s.ruleSet)||!GAME_TYPES.includes(s.gameType))throw Error('Invalid default rule set or game type.');
+  if(!Number.isInteger(s.quarterLength)||s.quarterLength<1||s.quarterLength>60)throw Error('Default quarter length must be 1–60 minutes.');
+  if(!Number.isInteger(s.kickoffTouchback)||s.kickoffTouchback<1||s.kickoffTouchback>50)throw Error('Kickoff touchback must be 1–50 yards.');
+  if(!PAT_RESULTS.includes(s.patResult)||![1,2].includes(s.patAttempt))throw Error('Invalid PAT defaults.');
+  if(!Number.isInteger(s.precision)||s.precision<0||s.precision>3)throw Error('Efficiency precision must be 0–3 decimal places.');
+}
+function exportState(g){
+  if(!g.lastExportAt)return 'Never exported';
+  return (g.lastExportRevision!==undefined?gameRevision(g)!==g.lastExportRevision:g.updatedAt>g.lastExportAt)?'Modified since export':'Exported';
+}
+function markGameExports(d,snapshot,timestamp=now()){
+  for(const {id,revision} of snapshot){
+    const g=d.games.find(x=>x.id===id);
+    if(!g||!Number.isSafeInteger(revision)||revision<0||revision>gameRevision(g))continue;
+    g.lastExportAt=timestamp;g.lastExportRevision=revision;
+  }
+}
+const isTimestamp=s=>typeof s==='string'&&s.length>0&&Number.isFinite(Date.parse(s));
+const isText=s=>typeof s==='string';
+const isId=s=>isText(s)&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+const isRevision=n=>Number.isSafeInteger(n)&&n>=0;
+function requireBackup(condition,message){if(!condition)throw Error('Invalid backup: '+message);}
+function validateDatabaseSnapshot(d){
+  requireBackup(d&&typeof d==='object'&&d.schemaVersion===SCHEMA_VERSION&&isRevision(d.revision),'unsupported database version or revision.');
+  requireBackup(Array.isArray(d.teams)&&Array.isArray(d.games),'missing teams or games.');
+  validateSettings(d.settings);
+  const teamIds=new Set(),gameIds=new Set();
+  for(const t of d.teams){
+    requireBackup(t&&isId(t.id)&&!teamIds.has(t.id)&&isText(t.name)&&!!clean(t.name)&&isText(t.abbreviation)&&!!clean(t.abbreviation),'invalid or duplicate saved team.');
+    requireBackup(isTimestamp(t.createdAt)&&(t.lastUsedAt===null||isTimestamp(t.lastUsedAt)),'invalid saved team timestamp.');
+    teamIds.add(t.id);
+  }
+  let inProgress=0;
+  for(const g of d.games){
+    requireBackup(g&&isId(g.id)&&!gameIds.has(g.id)&&isText(g.name)&&isText(g.date)&&/^\d{4}-\d{2}-\d{2}$/.test(g.date),'invalid or duplicate game.');
+    gameIds.add(g.id);
+    requireBackup(['In Progress','Suspended','Completed'].includes(g.status)&&typeof g.neutralSite==='boolean','invalid game status or neutral-site value.');
+    requireBackup(isTimestamp(g.createdAt)&&isTimestamp(g.updatedAt)&&isTimestamp(g.lastActiveAt),'invalid game timestamp.');
+    requireBackup(g.lastExportAt===null||isTimestamp(g.lastExportAt),'invalid export timestamp.');
+    requireBackup(g.contentRevision===undefined||isRevision(g.contentRevision),'invalid content revision.');
+    requireBackup(g.lastExportRevision===undefined||(isRevision(g.lastExportRevision)&&g.lastExportRevision<=gameRevision(g)&&isTimestamp(g.lastExportAt)),'invalid export revision.');
+    requireBackup(g.finalizedAt===undefined||isTimestamp(g.finalizedAt),'invalid finalization timestamp.');
+    requireBackup(g.reopenedAt===undefined||isTimestamp(g.reopenedAt),'invalid reopening timestamp.');
+    for(const t of [g.away,g.home])requireBackup(t&&teamIds.has(t.teamId)&&isText(t.name)&&isText(t.abbreviation)&&isText(t.identifier),'invalid team snapshot.');
+    validateGame(g);
+    requireBackup(g.away.teamId!==g.home.teamId,'both teams have the same ID.');
+    requireBackup(Array.isArray(g.history)&&Array.isArray(g.lifecycle)&&Array.isArray(g.notes),'missing game history, lifecycle or notes.');
+    requireBackup((g.phase==='between'&&g.currentPossession===null)||(g.phase==='possessing'&&g.currentPossession&&typeof g.currentPossession==='object'),'invalid current-possession state.');
+    if(g.status==='In Progress'){inProgress++;requireBackup(d.activeGameId===g.id,'active game mismatch.');}
+    if(g.status==='Completed')requireBackup(g.phase==='between'&&isTimestamp(g.finalizedAt)&&g.lifecycle.at(-1)?.action==='Finalized','completed game is not finalized correctly.');
+    const ids=new Set();
+    const checkRecord=r=>{
+      requireBackup(r&&isId(r.id)&&!ids.has(r.id)&&isTimestamp(r.createdAt)&&isTimestamp(r.updatedAt),'invalid or duplicate history record.');
+      ids.add(r.id);
+    };
+    for(const r of g.history){
+      checkRecord(r);requireBackup(isTimestamp(r.endedAt)&&isText(r.notes),'record is missing end time or notes.');
+      let expected;
+      if(r.kind==='possession'){
+        validatePossession(g,r);expected=calculateOutcome(g,r,r.outcome,r);
+      }else if(r.kind==='event'){
+        expected=eventFields(g,r);
+        requireBackup(r.clockSeconds===null&&r.fieldSideId===null&&r.yardLine===null,'invalid between-possession event fields.');
+      }else throw Error('Invalid backup: unknown history record type.');
+      for(const key of ['actualPoints','offensivePoints','potentialPoints','scoringTeamId','scoringQuarter'])requireBackup(r[key]===expected[key],'inconsistent recorded '+key+'.');
+    }
+    if(g.currentPossession){checkRecord(g.currentPossession);requireBackup(g.currentPossession.kind==='possession','invalid unfinished possession.');validatePossession(g,g.currentPossession);}
+    const lifecycleIds=new Set();
+    for(const r of g.lifecycle){
+      requireBackup(r&&isId(r.id)&&!lifecycleIds.has(r.id)&&['Finalized','Reopened'].includes(r.action)&&isTimestamp(r.timestamp)&&isText(r.note)&&(r.action!=='Reopened'||!!clean(r.note)),'invalid lifecycle entry.');
+      lifecycleIds.add(r.id);
+    }
+  }
+  requireBackup(inProgress<=1&&((inProgress===0&&d.activeGameId===null)||(inProgress===1&&gameIds.has(d.activeGameId))),'invalid active-game selection.');
+  return d;
+}
+function makeBackup(d,timestamp=now()){
+  validateDatabaseSnapshot(d);
+  return {format:BACKUP_FORMAT,backupVersion:BACKUP_VERSION,appVersion:APP_VERSION,exportedAt:timestamp,database:d};
+}
+function readBackup(raw){
+  let envelope;
+  try{envelope=JSON.parse(raw);}catch{throw Error('This is not a valid JSON backup.');}
+  requireBackup(envelope?.format===BACKUP_FORMAT&&envelope.backupVersion===BACKUP_VERSION&&isTimestamp(envelope.exportedAt),'unrecognized backup format or version.');
+  validateDatabaseSnapshot(envelope.database);return envelope;
+}
+const SUMMARY_COLUMNS=['Game ID','Game Name','Date','Game Type','Rule Set','Quarter Length','Neutral Site','Status','Away Team ID','Away Team','Away Abbreviation','Away Field ID','Home Team ID','Home Team','Home Abbreviation','Home Field ID','Away Score','Home Score','Away Qualifying Possessions','Home Qualifying Possessions','Away Offensive Points','Away Potential Points','Away Efficiency %','Home Offensive Points','Home Potential Points','Home Efficiency %','Away Q1','Away Q2','Away Q3','Away Q4','Home Q1','Home Q2','Home Q3','Home Q4','Away OT Points','Home OT Points','Recorded Possessions and Events','Unfinished Possession','Created At','Modified At','Finalized At','Reopened At'];
+const DETAIL_COLUMNS=['Game ID','Game Name','Game Date','Record Number','Record ID','Record Type','Team ID','Team','Team Abbreviation','Starting Period','Starting Time','Starting Field Position','Field Side ID','Yard Line','Outcome','Actual Scoring Points','Scoring Team ID','Scoring Team','Scoring Period','Offensive Points','Potential Points','Excluded from Efficiency','TD Type','Defensive TD','PAT Attempt','PAT Result','Following Kickoff','Kickoff Touchback','Notes','Created At','Ended At','Modified At'];
+const titleForExport=g=>g.name||g.away.name+' at '+g.home.name;
+const yesNo=v=>v===true?'Yes':v===false?'No':'';
+const efficiencyPercent=(t,precision)=>t.possible?(100*t.earned/t.possible).toFixed(precision):'';
+function exportRows(games,kind,precision=1){
+  if(kind==='summary')return [SUMMARY_COLUMNS,...games.map(g=>{
+    const t=gameTotals(g),a=t[g.away.teamId],h=t[g.home.teamId],q=quarterTotals(g);
+    const ot=id=>q.filter(r=>r.quarter>4).reduce((n,r)=>n+r[id],0);
+    return [g.id,titleForExport(g),g.date,g.gameType,g.ruleSet,g.quarterLength,yesNo(g.neutralSite),g.status,g.away.teamId,g.away.name,g.away.abbreviation,g.away.identifier,g.home.teamId,g.home.name,g.home.abbreviation,g.home.identifier,a.score,h.score,a.qualifying,h.qualifying,a.earned,a.possible,efficiencyPercent(a,precision),h.earned,h.possible,efficiencyPercent(h,precision),...q.slice(0,4).map(r=>r[g.away.teamId]),...q.slice(0,4).map(r=>r[g.home.teamId]),ot(g.away.teamId),ot(g.home.teamId),g.history.length,yesNo(!!g.currentPossession),g.createdAt,g.updatedAt,g.finalizedAt??'',g.reopenedAt??''];
+  })];
+  if(kind!=='detail')throw Error('Select an export type.');
+  return [DETAIL_COLUMNS,...games.flatMap(g=>g.history.map((r,i)=>{
+    const event=r.kind==='event',t=gameTeam(g,r.teamId),scoring=gameTeam(g,r.scoringTeamId);
+    return [g.id,titleForExport(g),g.date,i+1,r.id,event?'Event':'Possession',r.teamId,t?.name??'',t?.abbreviation??'',periodLabel(r.quarter),event?'':clockLabel(r.clockSeconds),event?'':fieldLabel(g,r),event?'':r.fieldSideId,event?'':r.yardLine,r.outcome,r.actualPoints??0,r.scoringTeamId??'',scoring?.abbreviation??'',r.scoringQuarter?periodLabel(r.scoringQuarter):'',r.offensivePoints??0,r.potentialPoints??0,yesNo(!r.potentialPoints),r.tdType??'',yesNo(r.defensiveTouchdown),r.patAttempt??'',r.patResult??'',event?'':yesNo(r.followingKickoff),event?'':yesNo(r.kickoffTouchback),r.notes??'',r.createdAt,r.endedAt,r.updatedAt];
+  }))];
+}
+function spreadsheetCell(value){
+  if(value===null||value===undefined)return '';
+  if(typeof value==='number')return String(value);
+  const str=String(value);
+  // Prevent spreadsheet applications from interpreting user-entered text as a formula.
+  return /^[\s\uFEFF]*[=+\-@]/.test(str)||/^[\t\r\n]/.test(str)?"'"+str:str;
+}
+function exportText(rows,format){
+  if(format==='csv')return rows.map(row=>row.map(value=>{const s=spreadsheetCell(value);return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}).join(',')).join('\r\n')+'\r\n';
+  if(format==='tsv')return rows.map(row=>row.map(value=>spreadsheetCell(value).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
+  throw Error('Unknown export format.');
 }
 function gameTotals(g){
   const totals=Object.fromEntries([g.away,g.home].map(t=>[t.teamId,{score:0,earned:0,possible:0,qualifying:0}]));
@@ -406,7 +534,7 @@ function efficiencyLabel(t,precision=1){
 const $ = id=>document.getElementById(id);
 const root=$('screen');
 const key='football-possession-tracker:database:'+new URL('./',location.href).pathname;
-let db=initial(), lastRaw=null, storageBlocked=false, view='current', selectedCompletedGameId=null;
+let db=initial(), lastRaw=null, storageBlocked=false, view='current', selectedCompletedGameId=null, exportScope=null;
 const esc = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const gameTitle=g=>g.name||g.away.name+' at '+g.home.name;
 const gameLabel=g=>g.away.abbreviation+' vs '+g.home.abbreviation;
@@ -440,6 +568,8 @@ function render(){
   if(view==='completed')return renderCompletedGame();
   if(view==='finalize')return renderFinalizeGame();
   if(view==='reopen')return renderReopenGame();
+  if(view==='export')return renderExport();
+  if(view==='backup')return renderBackup();
   if(view==='event')return renderBetweenEvent();
   if(view==='setup')return renderSetup();
   if(view==='games')return renderGames();
@@ -457,6 +587,112 @@ function quarterSummary(g,expanded=false){
   return '<details class="panel quarter-summary"'+(expanded?' open':'')+'><summary>Quarter-by-quarter scoring</summary><div class="score-table-scroll"><table class="score-table"><thead><tr><th>Team</th>'+rows.map(r=>'<th>'+periodLabel(r.quarter)+'</th>').join('')+'<th>Total</th></tr></thead><tbody>'+teams.map(t=>'<tr><th>'+esc(t.abbreviation)+'</th>'+rows.map(r=>'<td>'+r[t.teamId]+'</td>').join('')+'<td><strong>'+totals[t.teamId].score+'</strong></td></tr>').join('')+'</tbody></table></div></details>';
 }
 const completedGame=()=>db.games.find(g=>g.id===selectedCompletedGameId&&g.status==='Completed');
+function exportStatusLabel(g){
+  return exportState(g)+(g.lastExportAt?' · '+new Date(g.lastExportAt).toLocaleString():'');
+}
+function exportButton(g,back){
+  return '<div class="export-link"><button class="outline full" id="exportGame">Export Game</button><small id="gameExportStatus">'+esc(exportStatusLabel(g))+'</small></div>';
+}
+function beginExport(games,back){
+  exportScope={ids:games?games.map(g=>g.id):null,back};go('export');
+}
+function downloadText(filename,mime,content){
+  const url=URL.createObjectURL(new Blob([content],{type:mime}));
+  const link=document.createElement('a');link.href=url;link.download=filename;document.body.append(link);
+  try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+}
+function fileStamp(){return new Date().toISOString().replace(/[:.]/g,'-');}
+function renderExport(){
+  if(!exportScope){go('games');return;}
+  const scope=exportScope;
+  const games=scope.ids?db.games.filter(g=>scope.ids.includes(g.id)):db.games;
+  if(!games.length){go(scope.back);return;}
+  let kind='summary',manualSnapshot=null;
+  root.innerHTML='<div class="row spread"><h2>Export</h2><button id="exportBack" class="outline">Back</button></div>'
+    +'<section class="panel stack"><h3>'+esc(scope.ids?titleForExport(games[0]):'All Games ('+games.length+')')+'</h3>'
+    +'<div class="grid"><button class="preset" data-export-kind="summary" aria-pressed="true">Game Summary</button><button class="preset" data-export-kind="detail" aria-pressed="false">Detailed History</button></div>'
+    +'<p id="exportCount" class="muted"></p><button id="downloadCsv" class="primary full">Download CSV</button><button id="copyTsv" class="outline full">Copy for Google Sheets</button><p id="exportMessage" role="status"></p>'
+    +'<div id="manualCopy" class="stack" hidden><label>Copy the tab-separated text<textarea id="clipboardText" rows="6" readonly></textarea></label><button id="confirmManualCopy" class="outline">I Copied the Text</button></div></section>'
+    +'<p class="muted">Detailed history contains only recorded possessions and events. Use a full backup for unfinished possessions and app settings.</p>';
+  const buttons=[...root.querySelectorAll('[data-export-kind]')];
+  const allGames=()=>scope.ids?db.games.filter(g=>scope.ids.includes(g.id)):db.games;
+  function refresh(){
+    const rows=exportRows(allGames(),kind,db.settings.precision);
+    $('exportCount').textContent=(rows.length-1)+' '+(kind==='summary'?'game row(s)':'history row(s)')+' plus column headers.';
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.exportKind===kind)));
+    $('manualCopy').hidden=true;manualSnapshot=null;
+  }
+  function dataset(){
+    const current=allGames();
+    return {rows:exportRows(current,kind,db.settings.precision),snapshot:current.filter(g=>kind==='summary'||g.history.length>0).map(g=>({id:g.id,revision:gameRevision(g)})),timestamp:now(),filename:(scope.ids?(titleForExport(current[0]).replace(/[^a-z0-9_-]+/gi,'-').replace(/^-+|-+$/g,'').slice(0,80)||'game'):'all-games')+'-'+kind+'-'+fileStamp()+'.csv'};
+  }
+  function done(data,message){
+    let final=message;
+    try{if(data.snapshot.length)commit(d=>markGameExports(d,data.snapshot,data.timestamp));}catch(e){final+=' Export timestamp could not be saved: '+e.message;}
+    if(view==='export'&&exportScope===scope&&$('exportMessage'))$('exportMessage').textContent=final;
+  }
+  function fallback(data,value){
+    if(view!=='export'||exportScope!==scope||!$('manualCopy'))return;
+    $('clipboardText').value=value;$('manualCopy').hidden=false;manualSnapshot=data;
+    $('clipboardText').focus();$('clipboardText').select();
+    $('exportMessage').textContent='Automatic clipboard copy was unavailable. Copy the selected text manually, then confirm.';
+  }
+  buttons.forEach(b=>b.onclick=()=>{kind=b.dataset.exportKind;$('exportMessage').textContent='';refresh();});
+  $('exportBack').onclick=()=>go(scope.back);
+  $('downloadCsv').onclick=()=>{try{const data=dataset();downloadText(data.filename,'text/csv;charset=utf-8','\uFEFF'+exportText(data.rows,'csv'));done(data,'CSV download requested.');}catch(e){$('exportMessage').textContent=e.message;}};
+  $('copyTsv').onclick=async()=>{
+    const data=dataset(),value=exportText(data.rows,'tsv');
+    if(!navigator.clipboard?.writeText){fallback(data,value);return;}
+    try{await navigator.clipboard.writeText(value);done(data,'Copied. Paste into Google Sheets.');}catch{fallback(data,value);}
+  };
+  $('confirmManualCopy').onclick=()=>{if(manualSnapshot){done(manualSnapshot,'Copy confirmed.');$('manualCopy').hidden=true;manualSnapshot=null;}};
+  refresh();
+}
+function replaceDatabaseFromBackup(candidate){
+  validateDatabaseSnapshot(candidate);
+  const next=structuredClone(candidate);
+  next.revision=Math.max(db.revision??0,next.revision)+1;
+  const raw=JSON.stringify(next);
+  // Compare the original value again immediately before the write. Even a corrupt
+  // database may be replaced by a validated, explicitly confirmed backup.
+  if(localStorage.getItem(key)!==lastRaw)throw Error('Storage changed in another window. Reload before restoring.');
+  localStorage.setItem(key,raw); // If quota/security rejects the write, nothing below runs.
+  db=next;lastRaw=raw;storageBlocked=false;$('storageError').hidden=true;storageOK();
+  selectedCompletedGameId=null;exportScope=null;
+}
+function renderBackup(notice=''){
+  root.innerHTML='<div class="row spread"><h2>Backup & Restore</h2><button id="backupBack" class="outline">Back</button></div>'
+    +'<section class="panel stack"><h3>Full database backup</h3><p class="muted">Includes all games, unfinished possessions, teams, notes, lifecycle history and settings.</p><button id="downloadBackup" class="primary full"'+(storageBlocked?' disabled':'')+'>Download Backup (JSON)</button><p id="backupMessage" role="status">'+esc(notice)+'</p></section>'
+    +'<section class="panel stack"><h3>Restore from backup</h3><p class="muted">Choose a previously downloaded JSON backup. A restore replaces all current games, teams and settings, not just one game.</p><label>Backup file<input id="restoreFile" type="file" accept=".json,application/json"></label>'
+    +'<div id="restorePreview" class="stack" hidden></div><p id="restoreError" class="error" role="alert"></p></section>';
+  let envelope=null,requestToken=0;
+  $('backupBack').onclick=()=>go('settings');
+  $('downloadBackup').onclick=()=>{try{
+    const backup=makeBackup(db);downloadText('football-possession-backup-'+fileStamp()+'.json','application/json;charset=utf-8',JSON.stringify(backup,null,2));
+    $('backupMessage').textContent='Backup download requested. Keep the JSON file somewhere safe.';
+  }catch(e){$('backupMessage').textContent=e.message;}};
+  $('restoreFile').onchange=async e=>{
+    const token=++requestToken,input=e.target,file=input.files?.[0];
+    envelope=null;$('restorePreview').hidden=true;$('restorePreview').replaceChildren();$('restoreError').textContent='';
+    if(!file)return;
+    try{
+      if(file.size>20*1024*1024)throw Error('Backup is too large for this device to restore safely.');
+      const raw=await file.text(),preview=readBackup(raw);
+      if(token!==requestToken||view!=='backup'||$('restoreFile')!==input)return;
+      envelope=preview;const d=envelope.database,completed=d.games.filter(g=>g.status==='Completed').length;
+      $('restorePreview').hidden=false;
+      $('restorePreview').innerHTML='<div class="score-preview"><strong>Validated backup</strong><div>'+d.games.length+' game(s) · '+completed+' completed · '+(d.games.length-completed)+' unfinished</div><div>'+d.teams.length+' saved team(s)</div><small>'+esc(new Date(envelope.exportedAt).toLocaleString())+'</small></div>'
+        +'<label class="check"><input id="restoreConfirmCheck" type="checkbox">I understand this will replace my current database.</label><div class="grid"><button id="restoreCancel" class="outline">Cancel</button><button id="restoreConfirm" class="primary" disabled>Confirm Restore</button></div>';
+      $('restoreConfirmCheck').onchange=e=>{$('restoreConfirm').disabled=!e.target.checked;};
+      $('restoreCancel').onclick=()=>renderBackup('Restore canceled. Existing data was not changed.');
+      $('restoreConfirm').onclick=()=>{
+        if(!envelope||!$('restoreConfirmCheck').checked)return;
+        try{replaceDatabaseFromBackup(envelope.database);renderBackup('Backup restored successfully. Your games and settings are ready.');}
+        catch(e){$('restoreError').textContent='Restore failed. Existing data was not changed. '+e.message;}
+      };
+    }catch(error){if(token===requestToken&&view==='backup'&&$('restoreFile')===input&&$('restoreError'))$('restoreError').textContent=error.message;}
+  };
+}
 function qualifyingSummary(g){
   const totals=gameTotals(g);
   return '<section class="panel"><h3>Qualifying offensive possessions</h3><div class="grid">'+[g.away,g.home].map(t=>'<div class="qualifying-stat"><span>'+esc(t.abbreviation)+'</span><strong>'+totals[t.teamId].qualifying+'</strong><small>'+esc(efficiencyLabel(totals[t.teamId],db.settings.precision))+'</small></div>').join('')+'</div></section>';
@@ -489,8 +725,9 @@ function renderCompletedGame(){
   const g=completedGame();if(!g){go('games');return;}
   root.innerHTML='<div class="row spread"><h2>Completed Game</h2><button id="completedBack" class="outline">My Games</button></div>'+scoreboard(g)
     +quarterSummary(g,true)+qualifyingSummary(g)+lifecycleSummary(g,true)
-    +'<section class="panel stack"><small>Read-only · Finalized '+esc(new Date(g.finalizedAt).toLocaleString())+'</small><button id="completedHistory" class="outline full">Possession History ('+g.history.length+')</button><button id="reopenGame" class="primary full"'+(storageBlocked?' disabled':'')+'>Reopen Game</button></section>';
+    +exportButton(g,'completed')+'<section class="panel stack"><small>Read-only · Finalized '+esc(new Date(g.finalizedAt).toLocaleString())+'</small><button id="completedHistory" class="outline full">Possession History ('+g.history.length+')</button><button id="reopenGame" class="primary full"'+(storageBlocked?' disabled':'')+'>Reopen Game</button></section>';
   $('completedBack').onclick=()=>go('games');
+  $('exportGame').onclick=()=>beginExport([g],'completed');
   $('completedHistory').onclick=()=>go('completed-history');
   $('reopenGame').onclick=()=>go('reopen');
 }
@@ -575,10 +812,11 @@ function renderCurrent(){
   root.innerHTML=scoreboard(game)+(p
     ?'<section class="panel stack"><h3>Current possession · '+esc(gameTeam(game,p.teamId).abbreviation)+'</h3><small>'+(isShootout(game,p.quarter)?'Two-point shootout attempt':'At start of possession')+'</small>'+possessionSummary(game,p)+(p.followingKickoff?'<small>Kickoff'+(p.kickoffTouchback?' · Touchback':'')+'</small>':'')+'<div class="grid actions"><button id="editPossession" class="outline"'+(storageBlocked?' disabled':'')+'>Edit</button><button id="endPossession" class="primary"'+(storageBlocked?' disabled':'')+'>End Possession</button></div></section>'
     :'<section class="panel stack"><h3>'+(last?'Between possessions':'Ready to start')+'</h3>'+(last?'<p class="muted">Last: '+esc(gameTeam(game,last.teamId).abbreviation)+' · '+esc(outcomeHistoryLabel(last))+'</p>':'')+'<button class="primary full big-action" id="startPossession"'+(storageBlocked?' disabled':'')+'>Start '+(last?'Next ':'')+'Possession</button><button id="recordEvent" class="outline full"'+(storageBlocked?' disabled':'')+'>Record Event</button></section>')
-    +'<button class="outline full" id="history">Possession History ('+game.history.length+')</button>'+quarterSummary(game)+lifecycleSummary(game)+(!p?'<button class="outline full" id="finalizeGame"'+(storageBlocked?' disabled':'')+'>Finalize Game</button>':'');
+    +'<button class="outline full" id="history">Possession History ('+game.history.length+')</button>'+quarterSummary(game)+lifecycleSummary(game)+exportButton(game,'current')+(!p?'<button class="outline full" id="finalizeGame"'+(storageBlocked?' disabled':'')+'>Finalize Game</button>':'');
   if(p){$('editPossession').onclick=()=>go('edit-possession');$('endPossession').onclick=()=>go('end-possession');}
   else {$('startPossession').onclick=()=>go('start-possession');$('recordEvent').onclick=()=>go('event');}
   $('history').onclick=()=>go('history');
+  $('exportGame').onclick=()=>beginExport([game],'current');
   if(!p)$('finalizeGame').onclick=()=>go('finalize');
 }
 function presetButton(label,action,value){
@@ -768,8 +1006,9 @@ function renderHistory(readOnly=false){
 }
 function renderGames(){
   const games=[...db.games].sort((a,b)=>b.lastActiveAt.localeCompare(a.lastActiveAt));
-  root.innerHTML='<div class="row spread" style="margin-bottom:12px"><h2 style="margin:0">My Games</h2><button id="newGame" class="primary">New Game</button></div><div id="formError" class="error" role="alert"></div>'+ (games.length?games.map(g=>{const t=gameTotals(g);return '<button class="game-card" data-game="'+esc(g.id)+'">'+esc(gameTitle(g))+'<span>'+esc(gameLabel(g)+' · '+g.date+' · '+g.status)+'</span><span>'+esc(g.away.abbreviation)+' '+t[g.away.teamId].score+' – '+t[g.home.teamId].score+' '+esc(g.home.abbreviation)+'</span></button>';}).join(''):'<p class="muted">No games yet.</p>');
+  root.innerHTML='<div class="row spread" style="margin-bottom:12px"><h2 style="margin:0">My Games</h2><button id="newGame" class="primary">New Game</button></div><button id="exportAllGames" class="outline full"'+(!games.length?' disabled':'')+'>Export All Games</button><div id="formError" class="error" role="alert"></div>'+ (games.length?games.map(g=>{const t=gameTotals(g);return '<button class="game-card" data-game="'+esc(g.id)+'">'+esc(gameTitle(g))+'<span>'+esc(gameLabel(g)+' · '+g.date+' · '+g.status)+'</span><span>'+esc(g.away.abbreviation)+' '+t[g.away.teamId].score+' – '+t[g.home.teamId].score+' '+esc(g.home.abbreviation)+'</span><span>'+esc(exportStatusLabel(g))+'</span></button>';}).join(''):'<p class="muted">No games yet.</p>');
   $('newGame').onclick=()=>go('setup');
+  $('exportAllGames').onclick=()=>beginExport(null,'games');
   root.querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>{try{
     const g=db.games.find(x=>x.id===b.dataset.game);
     if(g?.status==='Completed'){selectedCompletedGameId=g.id;go('completed');return;}
@@ -808,9 +1047,18 @@ function renderTeams(editId=null){
 }
 function renderSettings(){
   const s=db.settings;
-  root.innerHTML='<h2>Settings</h2><form id="settingsForm" class="panel stack"><h3>New game defaults</h3><label>Rule set<select id="defaultRules">'+options(RULE_SETS,s.ruleSet)+'</select></label><label>Game type<select id="defaultType">'+options(GAME_TYPES,s.gameType)+'</select></label><label>Quarter length (min)<input id="defaultQuarter" type="number" required min="1" max="60" step="1" value="'+esc(s.quarterLength)+'"></label><div id="formError" class="error" role="alert"></div><button class="primary"'+(storageBlocked?' disabled':'')+'>Save Defaults</button><p class="muted">Additional defaults will be configurable in Stage 6.</p></form>';
-  $('settingsForm').onsubmit=e=>{e.preventDefault();try{commit(d=>Object.assign(d.settings,{ruleSet:$('defaultRules').value,gameType:$('defaultType').value,quarterLength:Number($('defaultQuarter').value)}));$('formError').textContent='Defaults saved.';}catch(e){showError(e);}};
+  root.innerHTML='<h2>Settings</h2><form id="settingsForm" class="panel stack"><h3>New game defaults</h3><label>Rule set<select id="defaultRules">'+options(RULE_SETS,s.ruleSet)+'</select></label><label>Game type<select id="defaultType">'+options(GAME_TYPES,s.gameType)+'</select></label><label>Quarter length (min)<input id="defaultQuarter" type="number" required min="1" max="60" step="1" value="'+esc(s.quarterLength)+'"></label>'
+    +'<h3>Tracking defaults</h3><label>Kickoff touchback (yard line)<input id="defaultTouchback" type="number" required min="1" max="50" step="1" value="'+esc(s.kickoffTouchback)+'"></label><label>PAT attempt<select id="defaultPatAttempt"><option value="1"'+(s.patAttempt===1?' selected':'')+'>1 Point</option><option value="2"'+(s.patAttempt===2?' selected':'')+'>2 Points</option></select></label><label>PAT result<select id="defaultPatResult">'+options(PAT_RESULTS,s.patResult)+'</select></label>'
+    +'<label>Efficiency decimal places<select id="defaultPrecision">'+[0,1,2,3].map(n=>'<option value="'+n+'"'+(s.precision===n?' selected':'')+'>'+n+'</option>').join('')+'</select></label><div id="formError" class="error" role="status"></div><button class="primary"'+(storageBlocked?' disabled':'')+'>Save Defaults</button></form>'
+    +'<section class="panel stack"><h3>Data portability</h3><button id="openBackup" class="outline full">Backup & Restore</button><button id="exportAllSettings" class="outline full"'+(!db.games.length?' disabled':'')+'>Export All Games</button></section>';
+  $('settingsForm').onsubmit=e=>{e.preventDefault();try{
+    const settings={ruleSet:$('defaultRules').value,gameType:$('defaultType').value,quarterLength:Number($('defaultQuarter').value),kickoffTouchback:Number($('defaultTouchback').value),patAttempt:Number($('defaultPatAttempt').value),patResult:$('defaultPatResult').value,precision:Number($('defaultPrecision').value)};
+    validateSettings(settings);commit(d=>Object.assign(d.settings,settings));$('formError').textContent='Defaults saved.';
+  }catch(e){showError(e);}};
+  $('openBackup').onclick=()=>go('backup');
+  $('exportAllSettings').onclick=()=>beginExport(null,'settings');
 }
+
 render();
 </script>
 <script id="pwa">
@@ -870,6 +1118,7 @@ if('serviceWorker' in navigator){
 </script>
 </body>
 </html>
+
 
 
 
