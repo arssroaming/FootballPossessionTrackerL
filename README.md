@@ -1,6 +1,6 @@
-# Football Possession Tracker — Stage 4 (v1.4.0)
+# Football Possession Tracker — Stage 5 (v1.5.0)
 
-Mobile-first, offline-first PWA. This is the fourth development checkpoint after the tested counter POC (v1.0.1) and accepted Stages 1–3 (v1.1.0–v1.3.0), not the complete tracker.
+Mobile-first, offline-first PWA. This is the fifth development checkpoint after the tested counter POC (v1.0.1) and accepted Stages 1–4 (v1.1.0–v1.4.0), not the complete tracker.
 
 ## Stage 1
 - New game setup with configurable rule set, game type, quarter length, date, neutral site, two team snapshots and distinct one-letter field identifiers.
@@ -13,7 +13,7 @@ Mobile-first, offline-first PWA. This is the fourth development checkpoint after
 - Regulation possession start and edit using independently selected possessing team and field side, yard-line tens/ones and fine adjustments, quarter and minute/second controls. The 1–9 shortcut sets the yard tens portion to zero. Midfield disables yard fine adjustments; choose a different tens preset to leave midfield.
 - Default first possession follows a kickoff, with a checked touchback on the receiving team's own 25. Subsequent possessions default to the opponent of the previous possession; kickoff can be selected independently. The next entry inherits the previous start quarter/clock as an editable starting value.
 - Confirm Start and Confirm End are separate persisted transactions. Editing preserves the current possession ID, and cancel does not change the saved possession. Between-possession and active-possession states survive switching/relaunching.
-- Optional notes, read-only completed possession history, and derived efficiency.
+- Optional notes, completed possession history, and derived efficiency.
 - Existing schema and storage key are unchanged. Stage 1 games and saved teams remain accessible.
 - The app status and update controls are collapsible, and automatically expanded on Settings or when an update becomes available.
 
@@ -33,23 +33,33 @@ Mobile-first, offline-first PWA. This is the fourth development checkpoint after
 - College OT1 and OT2: untimed traditional possessions default to opponent 25; normal seven-point denominator. OT2 defaults to the two-point PAT attempt but does not force the selection. OT3+ shootouts default to opponent 3, use only made/missed two-point outcomes and a two-point denominator. Select OT1/OT2/OT3 or adjust with overtime plus/minus (up to OT99). The period and clock persist; overtime advancement remains manually controlled. Other rule sets retain regulation tracking only.
 - The same storage key/schema preserves previous games and records. Stage 4 scoring-quarter status and non-offensive event records add fields without rewriting older records.
 
+## Stage 5
+- Edit recorded offensive possessions from history: review/change the starting details, then review/change outcome, scoring, PAT, notes and scoring quarter. The entire edit is committed together. Back/Cancel never commits a partial change. Record IDs, chronological positions, and creation/end timestamps are retained; later records and the current possession are not rewritten.
+- Delete recorded possessions with confirmation. Deleting or editing a record recomputes the actual score, offensive efficiency, qualifying totals and quarter-by-quarter scoring using history. Event editing/deletion from Stage 4 remains available.
+- Finalize from the between-possession state; an active unfinished possession must be ended first. Finalization screen previews scores, quarter totals and qualifying possessions. If the final scoring quarter was not explicitly confirmed, select it before finalizing. Optional finalization note and timestamp are appended to lifecycle history.
+- Completed games are read-only, including historical possessions/events and scoring quarters. My Games opens a completed-game summary without activating it or changing another game's status.
+- Reopen requires a non-blank reason and automatically returns the game to In Progress. Timestamped reopen/finalize events and all previous notes are preserved. Re-finalize after corrections.
+- When the active game is finalized, the most recently active remaining unfinished game is automatically restored as the active game (or there is no active game if none remains). The completed summary remains visible until navigation or reload. Reopening a completed game suspends another active game and retains that game's unfinished possession.
+- Existing database key/schema are unchanged. Finalization fields are additive. Game export and backup/restore will arrive in Stage 6.
+
 ## PWA release
 The manifest installation identity, start URL, service-worker scope, icons, and manually applied update flow are retained from the POC. A release must change the HTML meta version, visible version, and SW version together. The worker refuses to prepare a release with mismatched versions. Publish matching files to the same HTTPS GitHub Pages path. Do not clear site data or uninstall the application.
 
 ## Testing
-Run `node tests/model.cjs`, `node tests/possession-model.cjs`, `node tests/scoring-model.cjs` and `node tests/special-model.cjs` for data-model and JS parse tests (no external dependencies).
-Optional browser acceptance tests are available as `node tests/stage1.cjs`, `node tests/stage2.cjs`, `node tests/stage3.cjs` and `node tests/stage4.cjs` with Node, Playwright and Chromium installed; set CHROMIUM_PATH to the browser executable as needed.
+Run `node tests/model.cjs`, `node tests/possession-model.cjs`, `node tests/scoring-model.cjs` `node tests/special-model.cjs` and `node tests/management-model.cjs` for data-model and JS parse tests (no external dependencies).
+Optional browser acceptance tests are available as `node tests/stage1.cjs`, `node tests/stage2.cjs`, `node tests/stage3.cjs` `node tests/stage4.cjs` and `node tests/stage5.cjs` with Node, Playwright and Chromium installed; set CHROMIUM_PATH to the browser executable as needed.
 
 Android acceptance:
-1. Apply version 1.4.0; verify prior scores, efficiencies and histories.
-2. Record a return TD with PAT, then record a non-scoring kick event. Check score and efficiency separately.
-3. Edit the event, cancel and confirm a deletion, and verify counts and recalculation. Test all event types, including a double turnover followed by a same-team possession.
-4. End a Q1 possession with a score leaving scoring quarter untouched, start Q2 and verify the confirmation defaults to Q2. Cancel, then confirm an alternate quarter. Verify quarter-by-quarter scoring. Correct the scoring quarter in history.
-5. Start OT1: verify opponent 25, no clock/kickoff, 7-point denominator. Test OT2 TD + 2-point conversion at 8/7. Test OT3 successful/unsuccessful shootout attempts at 2/2 and 0/2, and advance to OT4.
-6. Switch games and close/reopen offline with an untimed possession; verify history, score and current period remain intact.
+1. Apply 1.5.0; verify previous games, score/efficiency, event records and unfinished overtime possession.
+2. Edit a completed possession's start, outcome and notes; confirm score/efficiency and history count. Cancel a further edit and verify it did not persist.
+3. Delete a completed possession, cancel first, then confirm; verify recalculation and that other records/current possession are unchanged.
+4. End any active possession and finalize a game with an optional note. Verify final scoring-quarter confirmation if applicable, status Completed, final score/quarter totals, qualifying possession counts, and read-only history.
+5. Verify My Games opens completed summaries without activating them. Check reopening rejects a blank reason and succeeds with a non-blank reason.
+6. Edit the reopened game and re-finalize offline. Verify all lifecycle entries, notes and timestamps remain intact after relaunch. Switch to another unfinished game and verify its possession is intact.
 
 ## Scope and limitations
-Stage 5 adds full offensive possession editing/deletion and game finalization/reopening. Exports and backup/restore remain later checkpoints. College overtime periods are manually selected; the application is not a rule-enforcement engine. Non-college overtime is deferred. This build is for staged testing; full game support is not yet complete. Game setup and saved team records persist locally only; there is no cloud synchronization. Browser storage is not a substitute for backup. This version intentionally leaves the POC counter inaccessible from the tracker UI but does not remove its stored value. Test games cannot yet be deleted.
+Stage 6 adds exports, full backup/restore and remaining configurable defaults. Whole-game deletion is not included; only history record deletion is supported. College overtime periods are manually selected; the application is not a rule-enforcement engine. Non-college overtime is deferred. This build is for staged testing; full game support is not yet complete. Game setup and saved team records persist locally only; there is no cloud synchronization. Browser storage is not a substitute for backup. This version intentionally leaves the POC counter inaccessible from the tracker UI but does not remove its stored value. Whole games cannot yet be deleted.
+
 
 
 
